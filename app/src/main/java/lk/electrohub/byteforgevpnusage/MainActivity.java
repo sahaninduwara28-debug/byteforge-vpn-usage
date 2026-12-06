@@ -6,12 +6,16 @@ import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -44,6 +48,8 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public class MainActivity extends Activity {
     private static final String HOME = "https://vpndatausage.electrohub.lk/usage";
+    private static final String EMAIL = "sahaninduwara28@gmail.com";
+    private static final String FACEBOOK = "https://www.facebook.com/share/1SQP3DHATm/";
     private static final String PREFS = "byteforge_vault";
     private static final String VAULT_KEY = "encrypted_links";
     private static final String KEY_ALIAS = "ByteForgeVpnLinksKeyV1";
@@ -67,6 +73,25 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
+        // Android 15 enforces edge-to-edge for targetSdk 35. Apply system-bar
+        // insets as root padding so the toolbar and dialogs are not drawn
+        // underneath the notification/status bar or gesture navigation area.
+        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            int topInset;
+            int bottomInset;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets bars = windowInsets.getInsets(
+                    WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                topInset = bars.top;
+                bottomInset = bars.bottom;
+            } else {
+                topInset = windowInsets.getSystemWindowInsetTop();
+                bottomInset = windowInsets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(0, topInset, 0, bottomInset);
+            return windowInsets;
+        });
+
         LinearLayout topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(16), dp(7), dp(12), dp(7));
@@ -88,12 +113,25 @@ public class MainActivity extends Activity {
         brand.addView(subtitle);
         topBar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
 
+        TextView aboutButton = new TextView(this);
+        aboutButton.setText("ABOUT");
+        aboutButton.setTextColor(Color.WHITE);
+        aboutButton.setTextSize(11);
+        aboutButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        aboutButton.setGravity(Gravity.CENTER);
+        aboutButton.setPadding(dp(11), dp(10), dp(11), dp(10));
+        aboutButton.setBackground(roundRect(Color.rgb(27, 43, 63), 22));
+        aboutButton.setOnClickListener(v -> showAboutDialog());
+        LinearLayout.LayoutParams aboutParams = new LinearLayout.LayoutParams(-2, dp(42));
+        aboutParams.rightMargin = dp(8);
+        topBar.addView(aboutButton, aboutParams);
+
         savedButton = new TextView(this);
         savedButton.setTextColor(Color.rgb(4, 25, 34));
-        savedButton.setTextSize(12);
+        savedButton.setTextSize(11);
         savedButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         savedButton.setGravity(Gravity.CENTER);
-        savedButton.setPadding(dp(14), dp(11), dp(14), dp(11));
+        savedButton.setPadding(dp(11), dp(11), dp(11), dp(11));
         savedButton.setBackground(roundRect(ACCENT, 22));
         savedButton.setOnClickListener(v -> showSavedLinksDialog());
         topBar.addView(savedButton, new LinearLayout.LayoutParams(-2, dp(42)));
@@ -137,11 +175,94 @@ public class MainActivity extends Activity {
         pageFrame.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP);
         pageFrame.addView(progress, progressParams);
+        root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(58)));
         root.addView(pageFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        root.requestApplyInsets();
 
         if (savedInstanceState == null) webView.loadUrl(HOME);
         else webView.restoreState(savedInstanceState);
+    }
+
+    private void showAboutDialog() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(8), dp(18), dp(4));
+
+        TextView brand = new TextView(this);
+        brand.setText("BYTEFORGE VPN USAGE");
+        brand.setTextColor(ACCENT);
+        brand.setTextSize(17);
+        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        content.addView(brand);
+
+        TextView tagline = new TextView(this);
+        tagline.setText("Premium VPN & Infrastructure Access");
+        tagline.setTextColor(MUTED);
+        tagline.setTextSize(12);
+        tagline.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams taglineParams = new LinearLayout.LayoutParams(-1, -2);
+        taglineParams.topMargin = dp(5);
+        taglineParams.bottomMargin = dp(18);
+        content.addView(tagline, taglineParams);
+
+        TextView founderLabel = formLabel("FOUNDER & DEVELOPER");
+        content.addView(founderLabel);
+        TextView founderName = new TextView(this);
+        founderName.setText("Sahan Induwara");
+        founderName.setTextColor(Color.WHITE);
+        founderName.setTextSize(18);
+        founderName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-1, -2);
+        nameParams.topMargin = dp(4);
+        nameParams.bottomMargin = dp(16);
+        content.addView(founderName, nameParams);
+
+        TextView contactLabel = formLabel("CONTACT");
+        content.addView(contactLabel);
+        Button emailButton = actionButton("✉  " + EMAIL, Color.rgb(18, 48, 62), ACCENT);
+        LinearLayout.LayoutParams emailParams = new LinearLayout.LayoutParams(-1, dp(46));
+        emailParams.topMargin = dp(8);
+        content.addView(emailButton, emailParams);
+        emailButton.setOnClickListener(v -> openEmail());
+
+        Button facebookButton = actionButton("f   Facebook Page", Color.rgb(18, 48, 62), Color.WHITE);
+        LinearLayout.LayoutParams facebookParams = new LinearLayout.LayoutParams(-1, dp(46));
+        facebookParams.topMargin = dp(8);
+        content.addView(facebookButton, facebookParams);
+        facebookButton.setOnClickListener(v -> openFacebook());
+
+        TextView footer = new TextView(this);
+        footer.setText("Thank you for using ByteForge VPN Usage.");
+        footer.setTextColor(MUTED);
+        footer.setTextSize(11);
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(-1, -2);
+        footerParams.topMargin = dp(16);
+        content.addView(footer, footerParams);
+
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("About Us")
+            .setView(content)
+            .setPositiveButton("Close", (d, w) -> d.dismiss())
+            .show();
+    }
+
+    private void openEmail() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL));
+            intent.putExtra(Intent.EXTRA_SUBJECT, "ByteForge VPN Usage");
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "No email app is available.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openFacebook() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(FACEBOOK)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open Facebook link.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void updateSavedButton() {
