@@ -110,6 +110,7 @@ public class MainActivity extends FragmentActivity {
     private boolean lockPending = false;
     private boolean lockPromptShowing = false;
     private boolean skipNextPauseLock = false;
+    private boolean allowResumeWithoutLock = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -257,6 +258,14 @@ public class MainActivity extends FragmentActivity {
             return;
         }
 
+        if (allowResumeWithoutLock && privacyLocked) {
+            allowResumeWithoutLock = false;
+            getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                .remove("background_at").apply();
+            removePrivacyShield();
+            return;
+        }
+
         if (privacyLocked) {
             android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
             long backgroundAt = prefs.getLong("background_at", 0L);
@@ -278,22 +287,24 @@ public class MainActivity extends FragmentActivity {
 
     @Override
     protected void onPause() {
-        super.onPause();
         if (isPinEnabled()) {
+            // FLAG_SECURE prevents Android or screen-capture apps from taking a
+            // dashboard snapshot while the app is locked or temporarily covered.
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            showPrivacyShield();
+
             if (skipNextPauseLock) {
                 skipNextPauseLock = false;
             } else {
                 getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
                     .putLong("background_at", System.currentTimeMillis())
                     .apply();
-                // Hide the dashboard immediately so Android's Recents snapshot
-                // captures only the privacy screen.
-                showPrivacyShield();
                 int minutes = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE)
                     .getInt("auto_lock_minutes", 0);
                 lockPending = minutes == 0;
             }
         }
+        super.onPause();
     }
 
     private void createPrivacyOverlay(FrameLayout appRoot) {
@@ -366,6 +377,7 @@ public class MainActivity extends FragmentActivity {
         privacyLocked = false;
         if (privacyOverlay != null) privacyOverlay.setVisibility(View.GONE);
         if (webView != null) webView.setVisibility(View.VISIBLE);
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         loadWebsiteAfterUnlock();
     }
 
@@ -960,6 +972,7 @@ public class MainActivity extends FragmentActivity {
     private void launchQrScanner() {
         try {
             skipNextPauseLock = true;
+            allowResumeWithoutLock = true;
             ScanOptions options = new ScanOptions();
             options.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
             options.setPrompt("Scan a ByteForge VLESS / Trojan QR code");
@@ -1247,6 +1260,7 @@ public class MainActivity extends FragmentActivity {
             intent.putExtra(Intent.EXTRA_TITLE, "ByteForge-Backup-" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()) + ".bfgbackup");
             try {
                 skipNextPauseLock = true;
+                allowResumeWithoutLock = true;
                 startActivityForResult(intent, REQUEST_BACKUP_CREATE);
             } catch (Exception e) {
                 skipNextPauseLock = false;
@@ -1263,6 +1277,7 @@ public class MainActivity extends FragmentActivity {
         intent.setType("*/*");
         try {
             skipNextPauseLock = true;
+            allowResumeWithoutLock = true;
             startActivityForResult(intent, REQUEST_BACKUP_RESTORE);
         } catch (Exception e) {
             skipNextPauseLock = false;
@@ -1715,6 +1730,7 @@ public class MainActivity extends FragmentActivity {
         if (lockPromptShowing) return;
         lockPromptShowing = true;
         skipNextPauseLock = true;
+        if (setup) allowResumeWithoutLock = true;
         Executor executor = ContextCompat.getMainExecutor(this);
         BiometricPrompt prompt = new BiometricPrompt(this, executor, new BiometricPrompt.AuthenticationCallback() {
             @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
