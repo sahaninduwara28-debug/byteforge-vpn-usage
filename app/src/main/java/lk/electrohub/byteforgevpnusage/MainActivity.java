@@ -1,15 +1,21 @@
 package lk.electrohub.byteforgevpnusage;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.Dialog;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -19,12 +25,15 @@ import android.view.WindowInsets;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.DatePicker;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -33,27 +42,54 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
+
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.nio.ByteBuffer;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.spec.PBEKeySpec;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.SecretKeyFactory;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
-public class MainActivity extends Activity {
+public class MainActivity extends FragmentActivity {
     private static final String HOME = "https://vpndatausage.electrohub.lk/usage";
     private static final String EMAIL = "sahaninduwara28@gmail.com";
     private static final String FACEBOOK = "https://www.facebook.com/share/1SQP3DHATm/";
-    private static final String PREFS = "byteforge_vault";
-    private static final String VAULT_KEY = "encrypted_links";
-    private static final String KEY_ALIAS = "ByteForgeVpnLinksKeyV1";
-    private static final String AAD = "ByteForgeVPNLinks:v1";
+    private static final String SECURITY_PREFS = "byteforge_security";
+    private static final int REQUEST_BACKUP_CREATE = 7201;
+    private static final int REQUEST_BACKUP_RESTORE = 7202;
     private static final int BG = Color.rgb(5, 10, 24);
     private static final int CARD = Color.rgb(15, 28, 48);
     private static final int ACCENT = Color.rgb(0, 220, 190);
@@ -62,6 +98,11 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ProgressBar progress;
     private TextView savedButton;
+    private ActivityResultLauncher<ScanOptions> qrScanner;
+    private String pendingBackupPassword;
+    private boolean lockPending = false;
+    private boolean lockPromptShowing = false;
+    private boolean skipNextPauseLock = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,13 +110,20 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
+        qrScanner = registerForActivityResult(new ScanContract(), result -> {
+            skipNextPauseLock = false;
+            if (result.getContents() == null) return;
+            String scanned = result.getContents().trim();
+            if (isVpnLink(scanned)) {
+                showAddLinkDialog(scanned, suggestName(scanned));
+            } else {
+                Toast.makeText(this, "QR code does not contain a supported VLESS or Trojan link.", Toast.LENGTH_LONG).show();
+            }
+        });
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-
-        // Android 15 enforces edge-to-edge for targetSdk 35. Apply system-bar
-        // insets as root padding so the toolbar and dialogs are not drawn
-        // underneath the notification/status bar or gesture navigation area.
         root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
             int topInset;
             int bottomInset;
@@ -94,7 +142,7 @@ public class MainActivity extends Activity {
 
         LinearLayout topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(16), dp(7), dp(12), dp(7));
+        topBar.setPadding(dp(14), dp(7), dp(12), dp(7));
         topBar.setBackgroundColor(Color.rgb(8, 18, 34));
 
         LinearLayout brand = new LinearLayout(this);
@@ -105,36 +153,23 @@ public class MainActivity extends Activity {
         title.setTextSize(16);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         TextView subtitle = new TextView(this);
-        subtitle.setText("VPN USAGE");
+        subtitle.setText("VPN USAGE  •  v2.0");
         subtitle.setTextColor(MUTED);
-        subtitle.setTextSize(10);
-        subtitle.setLetterSpacing(0.12f);
+        subtitle.setTextSize(9);
+        subtitle.setLetterSpacing(0.08f);
         brand.addView(title);
         brand.addView(subtitle);
         topBar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView aboutButton = new TextView(this);
-        aboutButton.setText("ABOUT");
-        aboutButton.setTextColor(Color.WHITE);
-        aboutButton.setTextSize(11);
-        aboutButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        aboutButton.setGravity(Gravity.CENTER);
-        aboutButton.setPadding(dp(11), dp(10), dp(11), dp(10));
-        aboutButton.setBackground(roundRect(Color.rgb(27, 43, 63), 22));
-        aboutButton.setOnClickListener(v -> showAboutDialog());
-        LinearLayout.LayoutParams aboutParams = new LinearLayout.LayoutParams(-2, dp(42));
-        aboutParams.rightMargin = dp(8);
-        topBar.addView(aboutButton, aboutParams);
+        TextView toolsButton = toolbarButton("TOOLS", Color.rgb(27, 43, 63), Color.WHITE);
+        LinearLayout.LayoutParams toolsParams = new LinearLayout.LayoutParams(-2, dp(40));
+        toolsParams.rightMargin = dp(7);
+        topBar.addView(toolsButton, toolsParams);
+        toolsButton.setOnClickListener(v -> showToolsDialog());
 
-        savedButton = new TextView(this);
-        savedButton.setTextColor(Color.rgb(4, 25, 34));
-        savedButton.setTextSize(11);
-        savedButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        savedButton.setGravity(Gravity.CENTER);
-        savedButton.setPadding(dp(11), dp(11), dp(11), dp(11));
-        savedButton.setBackground(roundRect(ACCENT, 22));
+        savedButton = toolbarButton("SAVED 0", ACCENT, Color.rgb(4, 25, 34));
+        topBar.addView(savedButton, new LinearLayout.LayoutParams(-2, dp(40)));
         savedButton.setOnClickListener(v -> showSavedLinksDialog());
-        topBar.addView(savedButton, new LinearLayout.LayoutParams(-2, dp(42)));
         updateSavedButton();
 
         FrameLayout pageFrame = new FrameLayout(this);
@@ -150,7 +185,6 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         webView.setBackgroundColor(BG);
-
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
@@ -161,8 +195,16 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String scheme = request.getUrl().getScheme();
-                return !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme));
+                Uri uri = request.getUrl();
+                String host = uri.getHost();
+                if ("vpndatausage.electrohub.lk".equalsIgnoreCase(host)) return false;
+                if ("https".equalsIgnoreCase(uri.getScheme())) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Exception ignored) {}
+                    return true;
+                }
+                return true;
             }
         });
 
@@ -170,10 +212,9 @@ public class MainActivity extends Activity {
         progress.setMax(100);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         progress.setBackgroundColor(Color.rgb(20, 35, 55));
-
         pageFrame.addView(webView, new FrameLayout.LayoutParams(-1, -1));
-        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP);
-        pageFrame.addView(progress, progressParams);
+        pageFrame.addView(progress, new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP));
+
         root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(58)));
         root.addView(pageFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -181,63 +222,162 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState == null) webView.loadUrl(HOME);
         else webView.restoreState(savedInstanceState);
+
+        requestNotificationPermissionIfNeeded();
+        rescheduleAllReminders();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (lockPending && isPinEnabled()) showUnlockPrompt();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (isPinEnabled()) {
+            if (skipNextPauseLock) skipNextPauseLock = false;
+            else lockPending = true;
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8501);
+        }
+    }
+
+    private void rescheduleAllReminders() {
+        JSONArray links = VaultStore.readLinks(this);
+        if (links == null) return;
+        for (int i = 0; i < links.length(); i++) {
+            JSONObject item = links.optJSONObject(i);
+            if (item != null) ReminderScheduler.schedule(this, item);
+        }
+    }
+
+    private TextView toolbarButton(String label, int background, int foreground) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextColor(foreground);
+        button.setTextSize(10);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(11), dp(10), dp(11), dp(10));
+        button.setBackground(roundRect(background, 20));
+        return button;
+    }
+
+    private void showToolsDialog() {
+        LinearLayout panel = dialogPanel();
+        panel.addView(dialogHeading("ByteForge Tools"));
+        panel.addView(dialogSubheading("Security, history, backup and app information"));
+
+        addMenuButton(panel, "Security & App Lock", "PIN protection and biometric unlock", () -> showSecurityDialog());
+        addMenuButton(panel, "Save Current Usage Result", "Capture visible traffic figures after a usage check", () -> saveCurrentUsage());
+        addMenuButton(panel, "Usage History & Analytics", "Review saved snapshots and recent activity", () -> showUsageHistory());
+        addMenuButton(panel, "Encrypted Backup", "Export links, folders, expiry dates and history", () -> startEncryptedBackup());
+        addMenuButton(panel, "Restore Backup", "Restore a password-protected ByteForge backup", () -> startRestore());
+        addMenuButton(panel, "About Us", "Founder and contact details", () -> showAboutDialog());
+
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(panel)
+            .setPositiveButton("Close", (d, w) -> d.dismiss())
+            .show();
+    }
+
+    private void addMenuButton(LinearLayout panel, String title, String subtitle, Runnable action) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(11), dp(14), dp(10));
+        card.setBackground(roundRect(CARD, 14));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(14);
+        t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView s = new TextView(this);
+        s.setText(subtitle);
+        s.setTextColor(MUTED);
+        s.setTextSize(11);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+        sp.topMargin = dp(3);
+        card.addView(t);
+        card.addView(s, sp);
+        card.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+        cp.topMargin = dp(8);
+        panel.addView(card, cp);
+    }
+
+    private LinearLayout dialogPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(18), dp(18), dp(12));
+        panel.setBackground(roundRect(Color.rgb(10, 22, 39), 22));
+        return panel;
+    }
+
+    private TextView dialogHeading(String value) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(Color.WHITE);
+        text.setTextSize(20);
+        text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return text;
+    }
+
+    private TextView dialogSubheading(String value) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(MUTED);
+        text.setTextSize(11);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(3);
+        text.setLayoutParams(p);
+        return text;
     }
 
     private void showAboutDialog() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(18), dp(8), dp(18), dp(4));
-
-        TextView brand = new TextView(this);
-        brand.setText("BYTEFORGE VPN USAGE");
+        LinearLayout content = dialogPanel();
+        TextView brand = dialogHeading("BYTEFORGE VPN USAGE");
         brand.setTextColor(ACCENT);
-        brand.setTextSize(17);
-        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         content.addView(brand);
+        content.addView(dialogSubheading("Premium VPN & Infrastructure Access"));
 
-        TextView tagline = new TextView(this);
-        tagline.setText("Premium VPN & Infrastructure Access");
-        tagline.setTextColor(MUTED);
-        tagline.setTextSize(12);
-        tagline.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams taglineParams = new LinearLayout.LayoutParams(-1, -2);
-        taglineParams.topMargin = dp(5);
-        taglineParams.bottomMargin = dp(18);
-        content.addView(tagline, taglineParams);
+        TextView founder = new TextView(this);
+        founder.setText("FOUNDER & DEVELOPER\nSahan Induwara");
+        founder.setTextColor(Color.WHITE);
+        founder.setTextSize(16);
+        founder.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2);
+        fp.topMargin = dp(18);
+        content.addView(founder, fp);
 
-        TextView founderLabel = formLabel("FOUNDER & DEVELOPER");
-        content.addView(founderLabel);
-        TextView founderName = new TextView(this);
-        founderName.setText("Sahan Induwara");
-        founderName.setTextColor(Color.WHITE);
-        founderName.setTextSize(18);
-        founderName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-1, -2);
-        nameParams.topMargin = dp(4);
-        nameParams.bottomMargin = dp(16);
-        content.addView(founderName, nameParams);
+        Button email = actionButton("✉  " + EMAIL, Color.rgb(18, 48, 62), ACCENT);
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, dp(44));
+        ep.topMargin = dp(12);
+        content.addView(email, ep);
+        email.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL));
+                i.putExtra(Intent.EXTRA_SUBJECT, "ByteForge VPN Usage");
+                startActivity(i);
+            } catch (Exception e) {
+                toast("No email app is available.");
+            }
+        });
 
-        TextView contactLabel = formLabel("CONTACT");
-        content.addView(contactLabel);
-        Button emailButton = actionButton("✉  " + EMAIL, Color.rgb(18, 48, 62), ACCENT);
-        LinearLayout.LayoutParams emailParams = new LinearLayout.LayoutParams(-1, dp(46));
-        emailParams.topMargin = dp(8);
-        content.addView(emailButton, emailParams);
-        emailButton.setOnClickListener(v -> openEmail());
-
-        Button facebookButton = actionButton("f   Facebook Page", Color.rgb(18, 48, 62), Color.WHITE);
-        LinearLayout.LayoutParams facebookParams = new LinearLayout.LayoutParams(-1, dp(46));
-        facebookParams.topMargin = dp(8);
-        content.addView(facebookButton, facebookParams);
-        facebookButton.setOnClickListener(v -> openFacebook());
-
-        TextView footer = new TextView(this);
-        footer.setText("Thank you for using ByteForge VPN Usage.");
-        footer.setTextColor(MUTED);
-        footer.setTextSize(11);
-        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(-1, -2);
-        footerParams.topMargin = dp(16);
-        content.addView(footer, footerParams);
+        Button facebook = actionButton("f   Facebook Page", Color.rgb(18, 48, 62), Color.WHITE);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(44));
+        bp.topMargin = dp(8);
+        content.addView(facebook, bp);
+        facebook.setOnClickListener(v -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(FACEBOOK))); }
+            catch (Exception e) { toast("Could not open Facebook."); }
+        });
 
         new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle("About Us")
@@ -246,168 +386,377 @@ public class MainActivity extends Activity {
             .show();
     }
 
-    private void openEmail() {
-        try {
-            Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL));
-            intent.putExtra(Intent.EXTRA_SUBJECT, "ByteForge VPN Usage");
-            startActivity(intent);
-        } catch (Exception e) {
-            Toast.makeText(this, "No email app is available.", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void openFacebook() {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(FACEBOOK)));
-        } catch (Exception e) {
-            Toast.makeText(this, "Could not open Facebook link.", Toast.LENGTH_SHORT).show();
-        }
-    }
-
     private void updateSavedButton() {
-        JSONArray links = readSavedLinks(false);
+        JSONArray links = VaultStore.readLinks(this);
         int count = links == null ? 0 : links.length();
-        savedButton.setText(String.format(Locale.US, "SAVED LINKS  %d", count));
+        savedButton.setText(String.format(Locale.US, "SAVED %d", count));
     }
 
     private void showSavedLinksDialog() {
-        JSONArray links = readSavedLinks(true);
-        if (links == null) return;
+        JSONArray data = VaultStore.readLinks(this);
+        if (data == null) {
+            toast("Saved links could not be unlocked. No data was changed.");
+            return;
+        }
 
         Dialog dialog = new Dialog(this);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(18), dp(18), dp(14));
-        panel.setBackground(roundRect(Color.rgb(10, 22, 39), 22));
+        LinearLayout panel = dialogPanel();
+        panel.addView(dialogHeading("Saved VPN Links"));
+        panel.addView(dialogSubheading("Encrypted locally on this phone"));
 
-        TextView heading = new TextView(this);
-        heading.setText("Saved VPN Links");
-        heading.setTextColor(Color.WHITE);
-        heading.setTextSize(20);
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        panel.addView(heading);
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setTextColor(Color.WHITE);
+        search.setHintTextColor(MUTED);
+        search.setHint("Search name, server or folder");
+        search.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, dp(48));
+        searchParams.topMargin = dp(10);
+        panel.addView(search, searchParams);
 
-        TextView helper = new TextView(this);
-        helper.setText("Encrypted on this phone only");
-        helper.setTextColor(MUTED);
-        helper.setTextSize(12);
-        LinearLayout.LayoutParams helperParams = new LinearLayout.LayoutParams(-1, -2);
-        helperParams.topMargin = dp(4);
-        helperParams.bottomMargin = dp(14);
-        panel.addView(helper, helperParams);
+        Spinner folderFilter = new Spinner(this);
+        LinearLayout.LayoutParams filterParams = new LinearLayout.LayoutParams(-1, dp(44));
+        filterParams.topMargin = dp(3);
+        panel.addView(folderFilter, filterParams);
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        if (links.length() == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("No saved links yet. Add your first VPN link below.");
-            empty.setTextColor(MUTED);
-            empty.setTextSize(14);
-            empty.setPadding(dp(4), dp(18), dp(4), dp(18));
-            list.addView(empty);
-        } else {
-            for (int i = 0; i < links.length(); i++) {
-                JSONObject item = links.optJSONObject(i);
-                if (item == null) continue;
-                final String name = item.optString("name", "VPN Link");
-                final String link = item.optString("link", "");
-                final int index = i;
-
-                LinearLayout card = new LinearLayout(this);
-                card.setOrientation(LinearLayout.VERTICAL);
-                card.setPadding(dp(12), dp(11), dp(12), dp(10));
-                card.setBackground(roundRect(CARD, 14));
-
-                TextView nameView = new TextView(this);
-                nameView.setText(name);
-                nameView.setTextColor(Color.WHITE);
-                nameView.setTextSize(15);
-                nameView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                card.addView(nameView);
-
-                TextView masked = new TextView(this);
-                masked.setText(maskLink(link));
-                masked.setTextColor(MUTED);
-                masked.setTextSize(11);
-                LinearLayout.LayoutParams maskParams = new LinearLayout.LayoutParams(-1, -2);
-                maskParams.topMargin = dp(4);
-                card.addView(masked, maskParams);
-
-                LinearLayout actions = new LinearLayout(this);
-                actions.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-                Button delete = actionButton("DELETE", Color.rgb(48, 36, 48), Color.rgb(255, 172, 181));
-                Button use = actionButton("USE LINK", ACCENT, Color.rgb(4, 25, 34));
-                LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(-2, dp(40));
-                deleteParams.leftMargin = dp(8);
-                delete.setOnClickListener(v -> confirmDelete(index, name, dialog));
-                actions.addView(delete, deleteParams);
-                LinearLayout.LayoutParams useParams = new LinearLayout.LayoutParams(-2, dp(40));
-                useParams.leftMargin = dp(8);
-                use.setOnClickListener(v -> useSavedLink(link, dialog));
-                actions.addView(use, useParams);
-                LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
-                actionsParams.topMargin = dp(8);
-                card.addView(actions, actionsParams);
-
-                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
-                cardParams.bottomMargin = dp(9);
-                list.addView(card, cardParams);
-            }
-        }
         scroll.addView(list);
-        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, dp(320));
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        scrollParams.topMargin = dp(6);
         panel.addView(scroll, scrollParams);
 
-        Button add = actionButton("+ ADD NEW LINK", ACCENT, Color.rgb(4, 25, 34));
-        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(-1, dp(48));
-        addParams.topMargin = dp(12);
-        panel.addView(add, addParams);
+        Runnable refresh = () -> renderSavedList(list, search.getText().toString(), String.valueOf(folderFilter.getSelectedItem()), dialog);
+        Set<String> folderSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        folderSet.add("General");
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject item = data.optJSONObject(i);
+            if (item != null) folderSet.add(item.optString("folder", "General"));
+        }
+        ArrayList<String> filters = new ArrayList<>();
+        filters.add("All folders");
+        filters.add("★ Favorites");
+        filters.addAll(folderSet);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, filters);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        folderFilter.setAdapter(adapter);
+        folderFilter.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int position, long id) { refresh.run(); }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> p) {}
+        });
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+            @Override public void onTextChanged(CharSequence s, int st, int before, int count) { refresh.run(); }
+            @Override public void afterTextChanged(android.text.Editable e) {}
+        });
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        Button scan = actionButton("SCAN QR", Color.rgb(18, 48, 62), ACCENT);
+        Button add = actionButton("+ ADD LINK", ACCENT, Color.rgb(4, 25, 34));
+        LinearLayout.LayoutParams actionP = new LinearLayout.LayoutParams(0, dp(46), 1);
+        actionP.rightMargin = dp(6);
+        actions.addView(scan, actionP);
+        actions.addView(add, new LinearLayout.LayoutParams(0, dp(46), 1));
+        LinearLayout.LayoutParams actionsP = new LinearLayout.LayoutParams(-1, -2);
+        actionsP.topMargin = dp(10);
+        panel.addView(actions, actionsP);
+
+        scan.setOnClickListener(v -> {
+            dialog.dismiss();
+            launchQrScanner();
+        });
         add.setOnClickListener(v -> {
             dialog.dismiss();
-            showAddLinkDialog();
+            showAddLinkDialog("", "");
         });
 
         Button close = actionButton("CLOSE", Color.rgb(27, 43, 63), Color.WHITE);
-        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(-1, dp(44));
-        closeParams.topMargin = dp(8);
-        panel.addView(close, closeParams);
+        LinearLayout.LayoutParams closeP = new LinearLayout.LayoutParams(-1, dp(42));
+        closeP.topMargin = dp(8);
+        panel.addView(close, closeP);
         close.setOnClickListener(v -> dialog.dismiss());
 
         dialog.setContentView(panel);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-            dialog.getWindow().setLayout(getResources().getDisplayMetrics().widthPixels - dp(28), -2);
+            dialog.getWindow().setLayout(getResources().getDisplayMetrics().widthPixels - dp(24), dp(660));
+        }
+        refresh.run();
+    }
+
+    private void renderSavedList(LinearLayout list, String query, String filter, Dialog parent) {
+        JSONArray links = VaultStore.readLinks(this);
+        if (links == null) return;
+        list.removeAllViews();
+
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        ArrayList<JSONObject> matching = new ArrayList<>();
+        for (int i = 0; i < links.length(); i++) {
+            JSONObject item = links.optJSONObject(i);
+            if (item == null) continue;
+            String name = item.optString("name", "");
+            String folder = item.optString("folder", "General");
+            String host = hostFromLink(item.optString("link", ""));
+            boolean favorite = item.optBoolean("favorite", false);
+            if ("★ Favorites".equals(filter) && !favorite) continue;
+            if (!"All folders".equals(filter) && !"★ Favorites".equals(filter) && !folder.equals(filter)) continue;
+            String haystack = (name + " " + folder + " " + host).toLowerCase(Locale.ROOT);
+            if (!q.isEmpty() && !haystack.contains(q)) continue;
+            matching.add(item);
+        }
+        Collections.sort(matching, (a, b) -> Boolean.compare(b.optBoolean("favorite", false), a.optBoolean("favorite", false)));
+
+        if (matching.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No links found. Add or scan a VPN link to get started.");
+            empty.setTextColor(MUTED);
+            empty.setTextSize(13);
+            empty.setPadding(dp(8), dp(20), dp(8), dp(20));
+            list.addView(empty);
+            return;
+        }
+
+        for (JSONObject item : matching) {
+            String id = ensureLinkId(item);
+            String name = item.optString("name", "VPN Link");
+            String link = item.optString("link", "");
+            String folder = item.optString("folder", "General");
+            boolean favorite = item.optBoolean("favorite", false);
+            long expiry = item.optLong("expiryAt", 0L);
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(12), dp(11), dp(12), dp(10));
+            card.setBackground(roundRect(CARD, 14));
+
+            TextView nameView = new TextView(this);
+            nameView.setText((favorite ? "★  " : "") + name);
+            nameView.setTextColor(Color.WHITE);
+            nameView.setTextSize(15);
+            nameView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            card.addView(nameView);
+
+            TextView details = new TextView(this);
+            String expiryText = expiry > 0 ? "  •  Expires " + formatDate(expiry) : "";
+            details.setText(folder + "  •  " + hostFromLink(link) + expiryText);
+            details.setTextColor(MUTED);
+            details.setTextSize(10);
+            LinearLayout.LayoutParams detailP = new LinearLayout.LayoutParams(-1, -2);
+            detailP.topMargin = dp(4);
+            card.addView(details, detailP);
+
+            TextView masked = new TextView(this);
+            masked.setText(maskLink(link));
+            masked.setTextColor(Color.rgb(91, 123, 154));
+            masked.setTextSize(10);
+            LinearLayout.LayoutParams maskP = new LinearLayout.LayoutParams(-1, -2);
+            maskP.topMargin = dp(4);
+            card.addView(masked, maskP);
+
+            LinearLayout row1 = new LinearLayout(this);
+            row1.setGravity(Gravity.CENTER_VERTICAL);
+            Button fav = actionButton(favorite ? "★ FAV" : "☆ FAV", Color.rgb(36, 44, 60), favorite ? ACCENT : Color.WHITE);
+            Button folderButton = actionButton("FOLDER", Color.rgb(27, 43, 63), Color.WHITE);
+            Button expiryButton = actionButton("EXPIRY", Color.rgb(27, 43, 63), Color.WHITE);
+            Button health = actionButton("HEALTH", Color.rgb(18, 48, 62), ACCENT);
+            addWeighted(row1, fav);
+            addWeighted(row1, folderButton);
+            addWeighted(row1, expiryButton);
+            addWeighted(row1, health);
+            LinearLayout.LayoutParams rowP = new LinearLayout.LayoutParams(-1, dp(40));
+            rowP.topMargin = dp(8);
+            card.addView(row1, rowP);
+
+            LinearLayout row2 = new LinearLayout(this);
+            Button use = actionButton("USE LINK", ACCENT, Color.rgb(4, 25, 34));
+            Button delete = actionButton("DELETE", Color.rgb(48, 36, 48), Color.rgb(255, 172, 181));
+            addWeighted(row2, use);
+            addWeighted(row2, delete);
+            LinearLayout.LayoutParams row2P = new LinearLayout.LayoutParams(-1, dp(40));
+            row2P.topMargin = dp(6);
+            card.addView(row2, row2P);
+
+            fav.setOnClickListener(v -> updateLink(id, obj -> {
+                obj.put("favorite", !obj.optBoolean("favorite", false));
+                return obj;
+            }, parent));
+            folderButton.setOnClickListener(v -> changeFolder(id, folder, parent));
+            expiryButton.setOnClickListener(v -> chooseExpiry(id, name, expiry, parent));
+            health.setOnClickListener(v -> runServerHealth(name, link));
+            use.setOnClickListener(v -> useSavedLink(link, parent));
+            delete.setOnClickListener(v -> deleteLink(id, name, parent));
+
+            LinearLayout.LayoutParams cardP = new LinearLayout.LayoutParams(-1, -2);
+            cardP.bottomMargin = dp(9);
+            list.addView(card, cardP);
         }
     }
 
-    private void showAddLinkDialog() {
+    private interface LinkUpdater { JSONObject update(JSONObject item) throws Exception; }
+
+    private void addWeighted(LinearLayout row, Button button) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1);
+        p.leftMargin = dp(2);
+        p.rightMargin = dp(2);
+        row.addView(button, p);
+    }
+
+    private String ensureLinkId(JSONObject item) {
+        String id = item.optString("id", "");
+        if (id.isEmpty()) {
+            id = UUID.randomUUID().toString();
+            try { item.put("id", id); } catch (Exception ignored) {}
+            saveLinksArray(VaultStore.readLinks(this));
+        }
+        return id;
+    }
+
+    private void updateLink(String id, LinkUpdater updater, Dialog parent) {
+        JSONArray links = VaultStore.readLinks(this);
+        if (links == null) return;
+        for (int i = 0; i < links.length(); i++) {
+            JSONObject item = links.optJSONObject(i);
+            if (item != null && id.equals(ensureLinkId(item))) {
+                try { links.put(i, updater.update(item)); } catch (Exception e) { toast("Could not update link."); return; }
+                break;
+            }
+        }
+        if (saveLinksArray(links)) {
+            parent.dismiss();
+            showSavedLinksDialog();
+        }
+    }
+
+    private void changeFolder(String id, String oldFolder, Dialog parent) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(oldFolder);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(MUTED);
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Move to folder")
+            .setMessage("Enter a folder name. New folder names are created automatically.")
+            .setView(input)
+            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+            .setPositiveButton("Save", (d, w) -> {
+                String folder = input.getText().toString().trim();
+                if (folder.isEmpty()) folder = "General";
+                final String value = folder;
+                updateLink(id, item -> { item.put("folder", value); return item; }, parent);
+            })
+            .show();
+    }
+
+    private void chooseExpiry(String id, String name, long currentExpiry, Dialog parent) {
+        Calendar base = Calendar.getInstance();
+        if (currentExpiry > 0) base.setTimeInMillis(currentExpiry);
+        DatePickerDialog picker = new DatePickerDialog(this, (view, year, month, day) -> {
+            Calendar date = Calendar.getInstance();
+            date.set(year, month, day, 9, 0, 0);
+            date.set(Calendar.MILLISECOND, 0);
+            long expiry = date.getTimeInMillis();
+            updateLink(id, item -> { item.put("expiryAt", expiry); return item; }, parent);
+            JSONObject updated = findLink(id);
+            if (updated != null) ReminderScheduler.schedule(this, updated);
+            Toast.makeText(this, "Expiry reminder saved for " + formatDate(expiry), Toast.LENGTH_LONG).show();
+        }, base.get(Calendar.YEAR), base.get(Calendar.MONTH), base.get(Calendar.DAY_OF_MONTH));
+        picker.setTitle("Choose subscription expiry date");
+        picker.setButton(DatePickerDialog.BUTTON_NEUTRAL, "Clear expiry", (d, w) -> {
+            updateLink(id, item -> { item.remove("expiryAt"); return item; }, parent);
+            JSONObject updated = findLink(id);
+            if (updated != null) ReminderScheduler.cancel(this, updated);
+        });
+        picker.show();
+    }
+
+    private JSONObject findLink(String id) {
+        JSONArray links = VaultStore.readLinks(this);
+        if (links == null) return null;
+        for (int i = 0; i < links.length(); i++) {
+            JSONObject item = links.optJSONObject(i);
+            if (item != null && id.equals(item.optString("id", ""))) return item;
+        }
+        return null;
+    }
+
+    private void deleteLink(String id, String name, Dialog parent) {
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Delete saved link?")
+            .setMessage("Remove '" + name + "' from this phone?")
+            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+            .setPositiveButton("Delete", (d, w) -> {
+                JSONArray links = VaultStore.readLinks(this);
+                if (links == null) return;
+                JSONArray updated = new JSONArray();
+                JSONObject deleted = null;
+                for (int i = 0; i < links.length(); i++) {
+                    JSONObject item = links.optJSONObject(i);
+                    if (item != null && id.equals(ensureLinkId(item))) deleted = item;
+                    else updated.put(item);
+                }
+                if (deleted != null) ReminderScheduler.cancel(this, deleted);
+                if (saveLinksArray(updated)) {
+                    parent.dismiss();
+                    updateSavedButton();
+                    showSavedLinksDialog();
+                }
+            })
+            .show();
+    }
+
+    private boolean saveLinksArray(JSONArray links) {
+        boolean success = VaultStore.writeLinks(this, links);
+        if (success) updateSavedButton();
+        else toast("Could not securely save links.");
+        return success;
+    }
+
+    private void showAddLinkDialog(String prefill, String suggestedName) {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20), dp(8), dp(20), dp(4));
+        form.setPadding(dp(18), dp(6), dp(18), dp(4));
 
         form.addView(formLabel("Link name"));
-        EditText nameInput = new EditText(this);
-        nameInput.setSingleLine(true);
-        nameInput.setTextColor(Color.WHITE);
-        nameInput.setHintTextColor(MUTED);
-        nameInput.setHint("e.g. Singapore Server");
-        nameInput.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        form.addView(nameInput, new LinearLayout.LayoutParams(-1, dp(52)));
+        EditText nameInput = themedInput("e.g. Singapore Server");
+        if (suggestedName != null) nameInput.setText(suggestedName);
+        form.addView(nameInput, new LinearLayout.LayoutParams(-1, dp(48)));
 
         TextView linkLabel = formLabel("VLESS / Trojan link");
-        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-1, -2);
-        labelParams.topMargin = dp(12);
-        form.addView(linkLabel, labelParams);
-        EditText linkInput = new EditText(this);
+        LinearLayout.LayoutParams labelP = new LinearLayout.LayoutParams(-1, -2);
+        labelP.topMargin = dp(8);
+        form.addView(linkLabel, labelP);
+        EditText linkInput = themedInput("Paste full vless:// or trojan:// link");
         linkInput.setSingleLine(true);
-        linkInput.setTextColor(Color.WHITE);
-        linkInput.setHintTextColor(MUTED);
-        linkInput.setHint("Paste your full VPN link");
-        linkInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        linkInput.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        form.addView(linkInput, new LinearLayout.LayoutParams(-1, dp(56)));
+        if (prefill != null) linkInput.setText(prefill);
+        form.addView(linkInput, new LinearLayout.LayoutParams(-1, dp(52)));
+
+        TextView folderLabel = formLabel("Folder");
+        LinearLayout.LayoutParams folderP = new LinearLayout.LayoutParams(-1, -2);
+        folderP.topMargin = dp(8);
+        form.addView(folderLabel, folderP);
+        EditText folderInput = themedInput("General");
+        folderInput.setText("General");
+        form.addView(folderInput, new LinearLayout.LayoutParams(-1, dp(45)));
+
+        final long[] expiryAt = new long[]{0L};
+        Button expiry = actionButton("SET EXPIRY REMINDER (OPTIONAL)", Color.rgb(27, 43, 63), Color.WHITE);
+        LinearLayout.LayoutParams expiryP = new LinearLayout.LayoutParams(-1, dp(42));
+        expiryP.topMargin = dp(8);
+        form.addView(expiry, expiryP);
+        expiry.setOnClickListener(v -> {
+            Calendar now = Calendar.getInstance();
+            DatePickerDialog dpicker = new DatePickerDialog(this, (view, year, month, day) -> {
+                Calendar date = Calendar.getInstance();
+                date.set(year, month, day, 9, 0, 0);
+                date.set(Calendar.MILLISECOND, 0);
+                expiryAt[0] = date.getTimeInMillis();
+                expiry.setText("EXPIRY: " + formatDate(expiryAt[0]));
+            }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH));
+            dpicker.show();
+        });
 
         AlertDialog alert = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle("Add VPN Link")
@@ -419,65 +768,50 @@ public class MainActivity extends Activity {
         alert.setOnShowListener(ignored -> alert.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String name = nameInput.getText().toString().trim();
             String link = linkInput.getText().toString().trim();
-            if (name.isEmpty()) {
-                nameInput.setError("Enter a name");
-                return;
-            }
-            String lower = link.toLowerCase(Locale.ROOT);
-            if (!(lower.startsWith("vless://") || lower.startsWith("trojan://"))) {
-                linkInput.setError("Link must start with vless:// or trojan://");
-                return;
-            }
-            if (link.length() > 4096) {
-                linkInput.setError("Link is too long");
-                return;
-            }
-            JSONArray saved = readSavedLinks(true);
-            if (saved == null) return;
-            if (saved.length() >= 50) {
-                Toast.makeText(this, "Maximum 50 links reached. Delete one first.", Toast.LENGTH_LONG).show();
-                return;
-            }
+            String folder = folderInput.getText().toString().trim();
+            if (name.isEmpty()) { nameInput.setError("Enter a name"); return; }
+            if (!isVpnLink(link)) { linkInput.setError("Link must start with vless:// or trojan://"); return; }
+            if (link.length() > 4096) { linkInput.setError("Link is too long"); return; }
+
+            JSONArray links = VaultStore.readLinks(this);
+            if (links == null) { toast("Saved links could not be unlocked."); return; }
+            if (links.length() >= 50) { toast("Maximum 50 links reached."); return; }
+
             JSONObject item = new JSONObject();
             try {
+                item.put("id", UUID.randomUUID().toString());
                 item.put("name", name);
                 item.put("link", link);
+                item.put("folder", folder.isEmpty() ? "General" : folder);
+                item.put("favorite", false);
                 item.put("createdAt", System.currentTimeMillis());
-                saved.put(item);
-            } catch (Exception e) {
-                Toast.makeText(this, "Could not prepare this link.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (writeSavedLinks(saved)) {
+                if (expiryAt[0] > 0) item.put("expiryAt", expiryAt[0]);
+                links.put(item);
+            } catch (Exception e) { toast("Could not prepare the link."); return; }
+
+            if (saveLinksArray(links)) {
                 alert.dismiss();
-                updateSavedButton();
-                Toast.makeText(this, "Link saved securely on this phone.", Toast.LENGTH_LONG).show();
+                if (expiryAt[0] > 0) ReminderScheduler.schedule(this, item);
+                toast("Link saved securely on this phone.");
                 showSavedLinksDialog();
             }
         }));
         alert.show();
     }
 
-    private void confirmDelete(int index, String name, Dialog parent) {
-        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Delete saved link?")
-            .setMessage("Remove '" + name + "' from this phone?")
-            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
-            .setPositiveButton("Delete", (d, w) -> {
-                JSONArray saved = readSavedLinks(true);
-                if (saved == null || index < 0 || index >= saved.length()) return;
-                JSONArray updated = new JSONArray();
-                for (int i = 0; i < saved.length(); i++) {
-                    if (i != index) updated.put(saved.opt(i));
-                }
-                if (writeSavedLinks(updated)) {
-                    parent.dismiss();
-                    updateSavedButton();
-                    showSavedLinksDialog();
-                    Toast.makeText(this, "Saved link deleted.", Toast.LENGTH_SHORT).show();
-                }
-            })
-            .show();
+    private void launchQrScanner() {
+        try {
+            skipNextPauseLock = true;
+            ScanOptions options = new ScanOptions();
+            options.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
+            options.setPrompt("Scan a ByteForge VLESS / Trojan QR code");
+            options.setBeepEnabled(false);
+            options.setOrientationLocked(false);
+            qrScanner.launch(options);
+        } catch (Exception e) {
+            skipNextPauseLock = false;
+            toast("QR scanner could not be opened.");
+        }
     }
 
     private void useSavedLink(String link, Dialog dialog) {
@@ -496,78 +830,600 @@ public class MainActivity extends Activity {
             "e.dispatchEvent(new Event('change',{bubbles:true}));return true;" +
             "})()";
         webView.evaluateJavascript(script, result -> {
-            if ("true".equals(result)) {
-                Toast.makeText(this, "Link added to the VPN field. Tap CHECK MY USAGE.", Toast.LENGTH_LONG).show();
-            } else {
+            if ("true".equals(result)) toast("Link inserted. Review it and tap CHECK MY USAGE.");
+            else {
                 copyToClipboard(link);
-                Toast.makeText(this, "Link copied. Paste it into the VPN link field.", Toast.LENGTH_LONG).show();
+                toast("Link copied. Paste it into the VPN link field.");
             }
         });
     }
 
-    private JSONArray readSavedLinks(boolean showError) {
-        String encrypted = getSharedPreferences(PREFS, MODE_PRIVATE).getString(VAULT_KEY, null);
-        if (encrypted == null) return new JSONArray();
-        try {
-            byte[] data = Base64.decode(encrypted, Base64.NO_WRAP);
-            ByteBuffer buffer = ByteBuffer.wrap(data);
-            byte[] iv = new byte[12];
-            buffer.get(iv);
-            byte[] ciphertext = new byte[buffer.remaining()];
-            buffer.get(ciphertext);
+    private void runServerHealth(String name, String link) {
+        toast("Checking server reachability and TLS…");
+        new Thread(() -> {
+            String result;
+            long started = System.currentTimeMillis();
+            try {
+                URI uri = new URI(link);
+                String host = uri.getHost();
+                int port = uri.getPort();
+                String query = uri.getRawQuery() == null ? "" : uri.getRawQuery().toLowerCase(Locale.ROOT);
+                boolean tls = query.contains("security=tls") || "443".equals(String.valueOf(port));
+                if (host == null || host.isEmpty()) throw new IllegalArgumentException("Could not read the server hostname.");
+                if (port < 1) port = tls ? 443 : 80;
 
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, getVaultKey(), new GCMParameterSpec(128, iv));
-            cipher.updateAAD(AAD.getBytes(StandardCharsets.UTF_8));
-            return new JSONArray(new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            if (showError) Toast.makeText(this, "Could not unlock saved links. Data was not overwritten.", Toast.LENGTH_LONG).show();
-            return null;
+                InetAddress[] addresses = InetAddress.getAllByName(host);
+                if (addresses.length == 0) throw new IllegalStateException("DNS returned no addresses.");
+                String ip = addresses[0].getHostAddress();
+                Socket socket = new Socket();
+                socket.connect(new InetSocketAddress(addresses[0], port), 6500);
+                long tcpMs = System.currentTimeMillis() - started;
+                String tlsStatus = "Not requested";
+                if (tls) {
+                    SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                        .createSocket(socket, host, port, true);
+                    ssl.setSoTimeout(6500);
+                    ssl.startHandshake();
+                    tlsStatus = "Passed (" + ssl.getSession().getProtocol() + ")";
+                    ssl.close();
+                } else {
+                    socket.close();
+                }
+                result = "Server: " + host + ":" + port +
+                    "\nDNS: Resolved (" + ip + ")" +
+                    "\nTCP: Reachable (" + tcpMs + " ms)" +
+                    "\nTLS: " + tlsStatus +
+                    "\n\nThis is a network reachability check only. It does not prove the VPN tunnel or subscription is working.";
+            } catch (Exception e) {
+                result = "Health check failed\n" + e.getClass().getSimpleName() + ": " +
+                    (e.getMessage() == null ? "Connection could not be completed." : e.getMessage()) +
+                    "\n\nA failed check can be caused by server policy, a blocked port, network restrictions or an expired service.";
+            }
+            final String message = result;
+            runOnUiThread(() -> new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle("Server Health • " + name)
+                .setMessage(message)
+                .setPositiveButton("Done", (d, w) -> d.dismiss())
+                .show());
+        }).start();
+    }
+
+    private void saveCurrentUsage() {
+        if (webView == null) return;
+        String script = "JSON.stringify({title:document.title,text:document.body?document.body.innerText:''})";
+        webView.evaluateJavascript(script, value -> {
+            try {
+                String decoded = new JSONArray("[" + value + "]").getString(0);
+                JSONObject page = new JSONObject(decoded);
+                String text = page.optString("text", "").replace("\r", "").trim();
+                if (text.length() > 7000) text = text.substring(0, 7000);
+                if (!containsTrafficFigures(text)) {
+                    toast("No usage figures detected. Run CHECK MY USAGE first, then save the result.");
+                    return;
+                }
+                JSONArray history = VaultStore.readHistory(this);
+                if (history == null) { toast("Usage history could not be unlocked."); return; }
+                JSONObject record = new JSONObject();
+                record.put("id", UUID.randomUUID().toString());
+                record.put("savedAt", System.currentTimeMillis());
+                record.put("pageTitle", page.optString("title", "VPN Usage"));
+                record.put("summary", extractTrafficLines(text));
+                record.put("server", getCurrentInputHost());
+                history.put(record);
+                while (history.length() > 200) history.remove(0);
+                if (VaultStore.writeHistory(this, history)) {
+                    toast("Usage snapshot saved securely on this phone.");
+                } else toast("Could not save usage history.");
+            } catch (Exception e) {
+                toast("Could not read the usage result from the page.");
+            }
+        });
+    }
+
+    private boolean containsTrafficFigures(String text) {
+        return Pattern.compile("(?i)\\b\\d+(?:[.,]\\d+)?\\s*(?:KB|MB|GB|TB)\\b").matcher(text).find();
+    }
+
+    private String extractTrafficLines(String text) {
+        StringBuilder result = new StringBuilder();
+        String[] lines = text.split("\\n");
+        Pattern p = Pattern.compile("(?i)(upload|download|used|usage|remaining|traffic|total|expire|expiry|limit).{0,100}\\b\\d+(?:[.,]\\d+)?\\s*(?:KB|MB|GB|TB)\\b");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty() && p.matcher(trimmed).find()) {
+                if (result.length() > 0) result.append("\\n");
+                result.append(trimmed);
+                if (result.length() > 1800) break;
+            }
+        }
+        if (result.length() == 0) return text.length() > 1800 ? text.substring(0, 1800) : text;
+        return result.toString();
+    }
+
+    private String getCurrentInputHost() {
+        return "Unknown";
+    }
+
+    private void showUsageHistory() {
+        JSONArray history = VaultStore.readHistory(this);
+        if (history == null) { toast("Usage history could not be unlocked."); return; }
+
+        LinearLayout panel = dialogPanel();
+        panel.addView(dialogHeading("Usage History & Analytics"));
+        int count = history.length();
+        TextView summary = new TextView(this);
+        summary.setText("Saved usage checks: " + count + "   •   Stored only on this device");
+        summary.setTextColor(ACCENT);
+        summary.setTextSize(12);
+        LinearLayout.LayoutParams sm = new LinearLayout.LayoutParams(-1, -2);
+        sm.topMargin = dp(8);
+        sm.bottomMargin = dp(10);
+        panel.addView(summary, sm);
+
+        addHistoryBars(panel, history);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout entries = new LinearLayout(this);
+        entries.setOrientation(LinearLayout.VERTICAL);
+        for (int i = history.length() - 1; i >= 0; i--) {
+            JSONObject record = history.optJSONObject(i);
+            if (record == null) continue;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            card.setBackground(roundRect(CARD, 13));
+            TextView date = new TextView(this);
+            date.setText(formatDateTime(record.optLong("savedAt", 0)));
+            date.setTextColor(Color.WHITE);
+            date.setTextSize(12);
+            date.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            TextView details = new TextView(this);
+            details.setText(record.optString("summary", "No summary"));
+            details.setTextColor(MUTED);
+            details.setTextSize(11);
+            details.setPadding(0, dp(5), 0, 0);
+            card.addView(date);
+            card.addView(details);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+            cp.bottomMargin = dp(8);
+            entries.addView(card, cp);
+        }
+        scroll.addView(entries);
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, dp(300)));
+
+        Button close = actionButton("CLOSE", Color.rgb(27, 43, 63), Color.WHITE);
+        LinearLayout.LayoutParams closeP = new LinearLayout.LayoutParams(-1, dp(42));
+        closeP.topMargin = dp(10);
+        panel.addView(close, closeP);
+        AlertDialog dialog = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(panel).create();
+        close.setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setLayout(getResources().getDisplayMetrics().widthPixels - dp(28), dp(620));
         }
     }
 
-    private boolean writeSavedLinks(JSONArray links) {
+    private void addHistoryBars(LinearLayout panel, JSONArray history) {
+        TextView title = formLabel("CHECKS SAVED IN THE LAST 7 DAYS");
+        panel.addView(title);
+        Calendar today = Calendar.getInstance();
+        today.set(Calendar.HOUR_OF_DAY, 0);
+        today.set(Calendar.MINUTE, 0);
+        today.set(Calendar.SECOND, 0);
+        today.set(Calendar.MILLISECOND, 0);
+        long start = today.getTimeInMillis() - 6L * 24L * 60L * 60L * 1000L;
+        int[] counts = new int[7];
+        int max = 1;
+        for (int i = 0; i < history.length(); i++) {
+            JSONObject item = history.optJSONObject(i);
+            if (item == null) continue;
+            long time = item.optLong("savedAt", 0L);
+            int day = (int) ((time - start) / (24L * 60L * 60L * 1000L));
+            if (day >= 0 && day < 7) counts[day]++;
+        }
+        for (int c : counts) max = Math.max(max, c);
+        LinearLayout bars = new LinearLayout(this);
+        bars.setGravity(Gravity.BOTTOM);
+        bars.setPadding(0, dp(8), 0, dp(8));
+        for (int i = 0; i < 7; i++) {
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            TextView num = new TextView(this);
+            num.setText(String.valueOf(counts[i]));
+            num.setTextColor(MUTED);
+            num.setTextSize(9);
+            col.addView(num);
+            View bar = new View(this);
+            bar.setBackground(roundRect(ACCENT, 5));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(18), dp(12 + (counts[i] * 42 / max)));
+            bp.topMargin = dp(3);
+            col.addView(bar, bp);
+            TextView day = new TextView(this);
+            Calendar d = (Calendar) today.clone();
+            d.add(Calendar.DAY_OF_YEAR, i - 6);
+            day.setText(new SimpleDateFormat("EE", Locale.getDefault()).format(d.getTime()));
+            day.setTextColor(MUTED);
+            day.setTextSize(8);
+            LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-2, -2);
+            dp.topMargin = dp(3);
+            col.addView(day, dp);
+            bars.addView(col, new LinearLayout.LayoutParams(0, dp(82), 1));
+        }
+        LinearLayout.LayoutParams barsP = new LinearLayout.LayoutParams(-1, dp(88));
+        barsP.bottomMargin = dp(6);
+        panel.addView(bars, barsP);
+        TextView note = new TextView(this);
+        note.setText("Analytics counts saved snapshots, not live VPN traffic. Traffic figures are shown exactly as reported by the website.");
+        note.setTextColor(MUTED);
+        note.setTextSize(9);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+        np.bottomMargin = dp(10);
+        panel.addView(note, np);
+    }
+
+    private void startEncryptedBackup() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(12), dp(5), dp(12), 0);
+        EditText pass = themedInput("Backup password (10+ characters)");
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText confirm = themedInput("Confirm password");
+        confirm.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(pass, new LinearLayout.LayoutParams(-1, dp(48)));
+        form.addView(confirm, new LinearLayout.LayoutParams(-1, dp(48)));
+        AlertDialog dialog = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Create Encrypted Backup")
+            .setMessage("Your saved VPN links and usage history will be encrypted before export. Remember this password; it cannot be recovered.")
+            .setView(form)
+            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+            .setPositiveButton("Choose file", null)
+            .create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+            String p = pass.getText().toString();
+            if (p.length() < 10) { pass.setError("Use at least 10 characters"); return; }
+            if (!p.equals(confirm.getText().toString())) { confirm.setError("Passwords do not match"); return; }
+            pendingBackupPassword = p;
+            dialog.dismiss();
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/octet-stream");
+            intent.putExtra(Intent.EXTRA_TITLE, "ByteForge-Backup-" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()) + ".bfgbackup");
+            try {
+                skipNextPauseLock = true;
+                startActivityForResult(intent, REQUEST_BACKUP_CREATE);
+            } catch (Exception e) {
+                skipNextPauseLock = false;
+                pendingBackupPassword = null;
+                toast("File picker could not be opened.");
+            }
+        }));
+        dialog.show();
+    }
+
+    private void startRestore() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
         try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, getVaultKey());
-            cipher.updateAAD(AAD.getBytes(StandardCharsets.UTF_8));
-            byte[] iv = cipher.getIV();
-            byte[] ciphertext = cipher.doFinal(links.toString().getBytes(StandardCharsets.UTF_8));
-            ByteBuffer output = ByteBuffer.allocate(iv.length + ciphertext.length);
-            output.put(iv);
-            output.put(ciphertext);
-            String encoded = Base64.encodeToString(output.array(), Base64.NO_WRAP);
-            boolean success = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(VAULT_KEY, encoded).commit();
-            if (!success) throw new IllegalStateException("Storage write failed");
-            return true;
+            skipNextPauseLock = true;
+            startActivityForResult(intent, REQUEST_BACKUP_RESTORE);
         } catch (Exception e) {
-            Toast.makeText(this, "Could not securely save this link.", Toast.LENGTH_LONG).show();
+            skipNextPauseLock = false;
+            toast("File picker could not be opened.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        skipNextPauseLock = false;
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            if (requestCode == REQUEST_BACKUP_CREATE) pendingBackupPassword = null;
+            return;
+        }
+        Uri uri = data.getData();
+        if (requestCode == REQUEST_BACKUP_CREATE) exportBackup(uri);
+        else if (requestCode == REQUEST_BACKUP_RESTORE) promptRestorePassword(uri);
+    }
+
+    private void exportBackup(Uri uri) {
+        String password = pendingBackupPassword;
+        pendingBackupPassword = null;
+        if (password == null) return;
+        try {
+            JSONArray links = VaultStore.readLinks(this);
+            JSONArray history = VaultStore.readHistory(this);
+            if (links == null || history == null) throw new IllegalStateException("Could not unlock local data.");
+            JSONObject payload = new JSONObject();
+            payload.put("schema", "byteforge-vpn-backup/v1");
+            payload.put("createdAt", System.currentTimeMillis());
+            payload.put("links", links);
+            payload.put("history", history);
+            byte[] encrypted = EncryptedBackup.encrypt(payload.toString(), password.toCharArray());
+            try (OutputStream output = getContentResolver().openOutputStream(uri)) {
+                if (output == null) throw new IllegalStateException("Could not open the selected file.");
+                output.write(encrypted);
+                output.flush();
+            }
+            toast("Encrypted backup exported successfully.");
+        } catch (Exception e) {
+            toast("Backup failed: " + e.getMessage());
+        }
+    }
+
+    private void promptRestorePassword(Uri uri) {
+        EditText input = themedInput("Backup password");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Restore Encrypted Backup")
+            .setMessage("Restoring replaces the current saved links and history on this phone.")
+            .setView(input)
+            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+            .setPositiveButton("Decrypt & Restore", (d, w) -> decryptAndRestore(uri, input.getText().toString()))
+            .show();
+    }
+
+    private void decryptAndRestore(Uri uri, String password) {
+        try {
+            byte[] file = readLimited(uri, 5 * 1024 * 1024);
+            String json = EncryptedBackup.decrypt(file, password.toCharArray());
+            JSONObject payload = new JSONObject(json);
+            if (!"byteforge-vpn-backup/v1".equals(payload.optString("schema"))) {
+                throw new IllegalArgumentException("This is not a supported ByteForge backup.");
+            }
+            JSONArray links = payload.optJSONArray("links");
+            JSONArray history = payload.optJSONArray("history");
+            if (links == null || history == null) throw new IllegalArgumentException("Backup is missing data sections.");
+
+            new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle("Confirm Restore")
+                .setMessage("Restore " + links.length() + " saved links and " + history.length() + " usage snapshots? Current data will be replaced.")
+                .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+                .setPositiveButton("Restore", (d, w) -> {
+                    if (VaultStore.writeLinks(this, links) && VaultStore.writeHistory(this, history)) {
+                        for (int i = 0; i < links.length(); i++) {
+                            JSONObject item = links.optJSONObject(i);
+                            if (item != null) ReminderScheduler.schedule(this, item);
+                        }
+                        updateSavedButton();
+                        toast("Backup restored successfully.");
+                    } else toast("Restore failed. Check storage and try again.");
+                })
+                .show();
+        } catch (Exception e) {
+            toast("Restore failed: wrong password or damaged backup.");
+        }
+    }
+
+    private byte[] readLimited(Uri uri, int maxBytes) throws Exception {
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) throw new IllegalStateException("Could not open backup file.");
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) throw new IllegalArgumentException("Backup file is too large.");
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
+        }
+    }
+
+    private void showSecurityDialog() {
+        LinearLayout panel = dialogPanel();
+        panel.addView(dialogHeading("Security & App Lock"));
+        panel.addView(dialogSubheading("PIN is stored as a salted password hash. Biometric checks use Android system prompts."));
+
+        addMenuButton(panel, isPinEnabled() ? "Change App PIN" : "Set App PIN", "Protect the app when you leave it", () -> setOrChangePin());
+        addMenuButton(panel, isBiometricEnabled() ? "Disable Biometric Unlock" : "Enable Biometric Unlock", "Use your phone's supported fingerprint or face biometric", () -> toggleBiometric());
+        addMenuButton(panel, "Lock App Now", "Lock this app immediately", () -> {
+            if (!isPinEnabled()) toast("Set a PIN first.");
+            else { lockPending = true; showUnlockPrompt(); }
+        });
+        addMenuButton(panel, "Remove PIN Protection", "Disable PIN and biometric app lock", () -> removePin());
+
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(panel)
+            .setPositiveButton("Close", (d, w) -> d.dismiss())
+            .show();
+    }
+
+    private boolean isPinEnabled() {
+        return getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).contains("pin_hash");
+    }
+
+    private boolean isBiometricEnabled() {
+        return getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).getBoolean("biometric_enabled", false);
+    }
+
+    private void setOrChangePin() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), 0);
+        EditText first = themedInput("New PIN (6 to 12 digits)");
+        first.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        EditText second = themedInput("Confirm new PIN");
+        second.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        form.addView(first, new LinearLayout.LayoutParams(-1, dp(48)));
+        form.addView(second, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Set App PIN")
+            .setView(form)
+            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+            .setPositiveButton("Save PIN", null)
+            .create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+            String pin = first.getText().toString();
+            if (!pin.matches("\\d{6,12}")) { first.setError("PIN must contain 6–12 digits"); return; }
+            if (!pin.equals(second.getText().toString())) { second.setError("PINs do not match"); return; }
+            try {
+                byte[] salt = new byte[16];
+                new SecureRandom().nextBytes(salt);
+                String algorithm = "PBKDF2WithHmacSHA256";
+                byte[] hash;
+                try { hash = derivePin(pin.toCharArray(), salt, algorithm); }
+                catch (Exception e) { algorithm = "PBKDF2WithHmacSHA1"; hash = derivePin(pin.toCharArray(), salt, algorithm); }
+                getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                    .putString("pin_salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+                    .putString("pin_hash", Base64.encodeToString(hash, Base64.NO_WRAP))
+                    .putString("pin_algorithm", algorithm)
+                    .putBoolean("biometric_enabled", false)
+                    .apply();
+                lockPending = false;
+                dialog.dismiss();
+                toast("App PIN saved.");
+            } catch (Exception e) { toast("Could not save PIN on this device."); }
+        }));
+        dialog.show();
+    }
+
+    private byte[] derivePin(char[] pin, byte[] salt, String algorithm) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(pin, salt, 150000, 256);
+        try {
+            return SecretKeyFactory.getInstance(algorithm).generateSecret(spec).getEncoded();
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
+    private boolean verifyPin(String pin) {
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
+            byte[] salt = Base64.decode(prefs.getString("pin_salt", ""), Base64.NO_WRAP);
+            byte[] expected = Base64.decode(prefs.getString("pin_hash", ""), Base64.NO_WRAP);
+            String algorithm = prefs.getString("pin_algorithm", "PBKDF2WithHmacSHA256");
+            byte[] actual = derivePin(pin.toCharArray(), salt, algorithm);
+            return MessageDigest.isEqual(expected, actual);
+        } catch (Exception e) {
             return false;
         }
     }
 
-    private SecretKey getVaultKey() throws Exception {
-        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
-        keyStore.load(null);
-        if (keyStore.containsAlias(KEY_ALIAS)) {
-            return (SecretKey) keyStore.getKey(KEY_ALIAS, null);
+    private void toggleBiometric() {
+        if (!isPinEnabled()) { toast("Set an app PIN before enabling biometric unlock."); return; }
+        if (isBiometricEnabled()) {
+            getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit().putBoolean("biometric_enabled", false).apply();
+            toast("Biometric unlock disabled.");
+            return;
         }
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setRandomizedEncryptionRequired(true)
-            .build());
-        return generator.generateKey();
+        BiometricManager manager = BiometricManager.from(this);
+        if (manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) {
+            toast("No supported biometric is enrolled on this device.");
+            return;
+        }
+        showBiometricPrompt(true);
     }
 
-    private void copyToClipboard(String link) {
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText("VPN link", link));
+    private void showBiometricPrompt(boolean setup) {
+        if (lockPromptShowing) return;
+        lockPromptShowing = true;
+        skipNextPauseLock = true;
+        Executor executor = ContextCompat.getMainExecutor(this);
+        BiometricPrompt prompt = new BiometricPrompt(this, executor, new BiometricPrompt.AuthenticationCallback() {
+            @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                lockPromptShowing = false;
+                if (setup) {
+                    getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit().putBoolean("biometric_enabled", true).apply();
+                    toast("Biometric unlock enabled.");
+                } else {
+                    lockPending = false;
+                    toast("App unlocked.");
+                }
+            }
+            @Override public void onAuthenticationError(int errorCode, CharSequence errString) {
+                lockPromptShowing = false;
+                if (!setup) showPinPrompt();
+                else toast("Biometric setup cancelled.");
+            }
+            @Override public void onAuthenticationFailed() {
+                toast("Biometric not recognized. Try again or use your PIN.");
+            }
+        });
+        BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+            .setTitle(setup ? "Enable Biometric Unlock" : "Unlock ByteForge")
+            .setSubtitle(setup ? "Confirm your biometric to enable app unlock" : "Confirm your identity")
+            .setNegativeButtonText("Use PIN")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            .build();
+        prompt.authenticate(info);
+    }
+
+    private void showUnlockPrompt() {
+        if (!isPinEnabled() || !lockPending) return;
+        if (isBiometricEnabled()) showBiometricPrompt(false);
+        else showPinPrompt();
+    }
+
+    private void showPinPrompt() {
+        if (lockPromptShowing) return;
+        lockPromptShowing = true;
+        EditText input = themedInput("Enter your app PIN");
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        AlertDialog dialog = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("ByteForge Locked")
+            .setMessage("Enter your PIN to continue.")
+            .setView(input)
+            .setCancelable(false)
+            .setPositiveButton("Unlock", null)
+            .create();
+        dialog.setOnShowListener(v -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
+                if (verifyPin(input.getText().toString())) {
+                    lockPending = false;
+                    lockPromptShowing = false;
+                    dialog.dismiss();
+                } else {
+                    input.setError("Incorrect PIN");
+                    input.setText("");
+                }
+            });
+        });
+        dialog.setOnDismissListener(d -> lockPromptShowing = false);
+        dialog.show();
+    }
+
+    private void removePin() {
+        if (!isPinEnabled()) { toast("App PIN is not enabled."); return; }
+        EditText input = themedInput("Enter current PIN");
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Remove PIN Protection")
+            .setView(input)
+            .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+            .setPositiveButton("Remove", (d, w) -> {
+                if (!verifyPin(input.getText().toString())) { toast("Incorrect PIN."); return; }
+                getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit().clear().apply();
+                lockPending = false;
+                toast("App lock removed.");
+            })
+            .show();
+    }
+
+    private void launchRestorePicker() { startRestore(); }
+
+    private boolean isVpnLink(String link) {
+        String lower = link == null ? "" : link.trim().toLowerCase(Locale.ROOT);
+        return lower.startsWith("vless://") || lower.startsWith("trojan://");
+    }
+
+    private String suggestName(String link) {
+        String host = hostFromLink(link);
+        return host.isEmpty() ? "Scanned VPN Link" : host;
+    }
+
+    private String hostFromLink(String link) {
+        try {
+            URI uri = new URI(link);
+            return uri.getHost() == null ? "" : uri.getHost();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private String maskLink(String link) {
@@ -576,27 +1432,46 @@ public class MainActivity extends Activity {
         if (at >= 0 && scheme >= 0 && at + 1 < link.length()) {
             return link.substring(0, scheme + 3) + "••••••••@" + link.substring(at + 1);
         }
-        return link.length() > 24 ? link.substring(0, 20) + "…" : link;
+        return link.length() > 30 ? link.substring(0, 26) + "…" : link;
+    }
+
+    private String formatDate(long value) {
+        return new SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(new Date(value));
+    }
+
+    private String formatDateTime(long value) {
+        return new SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(new Date(value));
     }
 
     private TextView formLabel(String text) {
         TextView label = new TextView(this);
         label.setText(text);
         label.setTextColor(MUTED);
-        label.setTextSize(12);
+        label.setTextSize(11);
         return label;
+    }
+
+    private EditText themedInput(String hint) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(MUTED);
+        input.setHint(hint);
+        input.setTextSize(14);
+        input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        return input;
     }
 
     private Button actionButton(String text, int background, int foreground) {
         Button button = new Button(this);
         button.setText(text);
-        button.setTextSize(11);
+        button.setTextSize(10);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setAllCaps(false);
         button.setTextColor(foreground);
         button.setMinHeight(dp(40));
         button.setMinimumHeight(dp(40));
-        button.setPadding(dp(13), 0, dp(13), 0);
+        button.setPadding(dp(10), 0, dp(10), 0);
         button.setBackground(roundRect(background, 12));
         return button;
     }
@@ -606,6 +1481,15 @@ public class MainActivity extends Activity {
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
         return drawable;
+    }
+
+    private void copyToClipboard(String link) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("VPN link", link));
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private int dp(int value) {
@@ -620,6 +1504,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (lockPending) { showUnlockPrompt(); return; }
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
     }
