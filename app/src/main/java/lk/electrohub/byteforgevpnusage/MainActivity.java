@@ -401,8 +401,11 @@ public class MainActivity extends FragmentActivity {
     private void loadWebsiteAfterUnlock() {
         if (webView == null || webContentLoaded) return;
         if (pendingWebViewState != null) {
-            webView.restoreState(pendingWebViewState);
+            android.webkit.WebBackForwardList restored = webView.restoreState(pendingWebViewState);
             pendingWebViewState = null;
+            if (restored == null || restored.getSize() == 0) {
+                webView.loadUrl(HOME);
+            }
         } else {
             webView.loadUrl(HOME);
         }
@@ -1947,7 +1950,7 @@ public class MainActivity extends FragmentActivity {
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
-        if (webView != null) webView.saveState(outState);
+        if (webView != null && webContentLoaded) webView.saveState(outState);
         super.onSaveInstanceState(outState);
     }
 
