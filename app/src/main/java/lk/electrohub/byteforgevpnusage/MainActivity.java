@@ -12,8 +12,6 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -142,11 +140,8 @@ public class MainActivity extends Activity {
         root.addView(pageFrame, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
 
-        if (savedInstanceState == null) {
-            webView.loadUrl(HOME);
-        } else {
-            webView.restoreState(savedInstanceState);
-        }
+        if (savedInstanceState == null) webView.loadUrl(HOME);
+        else webView.restoreState(savedInstanceState);
     }
 
     private void updateSavedButton() {
@@ -173,7 +168,7 @@ public class MainActivity extends Activity {
         panel.addView(heading);
 
         TextView helper = new TextView(this);
-        helper.setText("Stored encrypted on this phone only");
+        helper.setText("Encrypted on this phone only");
         helper.setTextColor(MUTED);
         helper.setTextSize(12);
         LinearLayout.LayoutParams helperParams = new LinearLayout.LayoutParams(-1, -2);
@@ -221,15 +216,15 @@ public class MainActivity extends Activity {
 
                 LinearLayout actions = new LinearLayout(this);
                 actions.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-                Button use = actionButton("USE LINK", ACCENT, Color.rgb(4, 25, 34));
-                use.setOnClickListener(v -> useSavedLink(link, dialog));
                 Button delete = actionButton("DELETE", Color.rgb(48, 36, 48), Color.rgb(255, 172, 181));
+                Button use = actionButton("USE LINK", ACCENT, Color.rgb(4, 25, 34));
                 LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(-2, dp(40));
                 deleteParams.leftMargin = dp(8);
                 delete.setOnClickListener(v -> confirmDelete(index, name, dialog));
                 actions.addView(delete, deleteParams);
                 LinearLayout.LayoutParams useParams = new LinearLayout.LayoutParams(-2, dp(40));
                 useParams.leftMargin = dp(8);
+                use.setOnClickListener(v -> useSavedLink(link, dialog));
                 actions.addView(use, useParams);
                 LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
                 actionsParams.topMargin = dp(8);
@@ -241,7 +236,8 @@ public class MainActivity extends Activity {
             }
         }
         scroll.addView(list);
-        panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, dp(320));
+        panel.addView(scroll, scrollParams);
 
         Button add = actionButton("+ ADD NEW LINK", ACCENT, Color.rgb(4, 25, 34));
         LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(-1, dp(48));
@@ -259,11 +255,6 @@ public class MainActivity extends Activity {
         close.setOnClickListener(v -> dialog.dismiss());
 
         dialog.setContentView(panel);
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawableResource(android.R.color.transparent);
-            window.setLayout(getResources().getDisplayMetrics().widthPixels - dp(28), dp(550));
-        }
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
@@ -276,8 +267,7 @@ public class MainActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(20), dp(8), dp(20), dp(4));
 
-        TextView nameLabel = formLabel("Link name");
-        form.addView(nameLabel);
+        form.addView(formLabel("Link name"));
         EditText nameInput = new EditText(this);
         nameInput.setSingleLine(true);
         nameInput.setTextColor(Color.WHITE);
@@ -376,7 +366,8 @@ public class MainActivity extends Activity {
         String script =
             "(function(){" +
             "var e=Array.from(document.querySelectorAll('input,textarea')).find(function(x){" +
-            "return /vless:\\/\\/|trojan:\\/\\//i.test(x.placeholder||'');});" +
+            "var p=(x.placeholder||'').toLowerCase();" +
+            "return p.indexOf('vless://')>=0 || p.indexOf('trojan://')>=0;});" +
             "if(!e)return false;" +
             "var p=Object.getPrototypeOf(e),d=null;" +
             "while(p&&!d){d=Object.getOwnPropertyDescriptor(p,'value');p=Object.getPrototypeOf(p);}" +
@@ -408,8 +399,7 @@ public class MainActivity extends Activity {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, getVaultKey(), new GCMParameterSpec(128, iv));
             cipher.updateAAD(AAD.getBytes(StandardCharsets.UTF_8));
-            String json = new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
-            return new JSONArray(json);
+            return new JSONArray(new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8));
         } catch (Exception e) {
             if (showError) Toast.makeText(this, "Could not unlock saved links. Data was not overwritten.", Toast.LENGTH_LONG).show();
             return null;
@@ -462,8 +452,9 @@ public class MainActivity extends Activity {
 
     private String maskLink(String link) {
         int at = link.indexOf('@');
-        if (at >= 0 && at + 1 < link.length()) {
-            return link.substring(0, link.indexOf("://") + 3) + "••••••••@" + link.substring(at + 1);
+        int scheme = link.indexOf("://");
+        if (at >= 0 && scheme >= 0 && at + 1 < link.length()) {
+            return link.substring(0, scheme + 3) + "••••••••@" + link.substring(at + 1);
         }
         return link.length() > 24 ? link.substring(0, 20) + "…" : link;
     }
