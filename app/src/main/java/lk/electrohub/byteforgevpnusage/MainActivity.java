@@ -237,10 +237,12 @@ public class MainActivity extends FragmentActivity {
             android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
             long backgroundAt = prefs.getLong("background_at", 0L);
             int minutes = prefs.getInt("auto_lock_minutes", 0);
-            boolean shouldLock = backgroundAt <= 0L || minutes == 0 ||
+            boolean forceAuthentication = prefs.getBoolean("must_authenticate", false);
+            boolean shouldLock = forceAuthentication || backgroundAt <= 0L || minutes == 0 ||
                 System.currentTimeMillis() - backgroundAt >= minutes * 60L * 1000L;
             if (shouldLock) {
                 lockPending = true;
+                prefs.edit().putBoolean("must_authenticate", true).apply();
                 showPrivacyShield();
             } else {
                 // Honour 1-minute / 30-minute auto-lock selection across process restarts.
@@ -286,6 +288,7 @@ public class MainActivity extends FragmentActivity {
 
             if (shouldLock) {
                 lockPending = true;
+                prefs.edit().putBoolean("must_authenticate", true).apply();
                 showUnlockPrompt();
             } else {
                 // The timer has not elapsed: remove the privacy cover without
@@ -311,7 +314,11 @@ public class MainActivity extends FragmentActivity {
                     .apply();
                 int minutes = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE)
                     .getInt("auto_lock_minutes", 0);
-                lockPending = minutes == 0;
+                lockPending = lockPending || minutes == 0;
+                if (lockPending) {
+                    getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                        .putBoolean("must_authenticate", true).apply();
+                }
             }
         }
         super.onPause();
@@ -1570,6 +1577,8 @@ public class MainActivity extends FragmentActivity {
             if (!isPinEnabled()) toast("Set an app PIN first.");
             else {
                 lockPending = true;
+                getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("must_authenticate", true).apply();
                 showPrivacyShield();
                 showUnlockPrompt();
             }
@@ -1752,7 +1761,7 @@ public class MainActivity extends FragmentActivity {
                 } else {
                     lockPending = false;
                     getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
-                        .remove("background_at").apply();
+                        .remove("background_at").putBoolean("must_authenticate", false).apply();
                     removePrivacyShield();
                     toast("App unlocked.");
                 }
@@ -1800,7 +1809,7 @@ public class MainActivity extends FragmentActivity {
                     lockPending = false;
                     lockPromptShowing = false;
                     getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
-                        .remove("background_at").apply();
+                        .remove("background_at").putBoolean("must_authenticate", false).apply();
                     dialog.dismiss();
                     removePrivacyShield();
                 } else {
