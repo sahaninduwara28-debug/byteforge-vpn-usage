@@ -1,23 +1,25 @@
 # ByteForge VPN Usage — Android
 
-A lightweight native Android app that opens the existing ByteForge VPN usage checker inside Android WebView.
+Native Android WebView app for the existing ByteForge VPN usage checker.
 
 ## Features
-- Opens the original service: https://vpndatausage.electrohub.lk/usage
-- Keeps the original VPN-link input and usage-check flow.
-- Uses the website's own backend; no separate database is added.
-- Includes page-load progress, Android back navigation, and a custom launcher icon.
-- Does not store or transmit VPN links to a separate service.
+- Opens the original website: https://vpndatausage.electrohub.lk/usage
+- Keeps the website's own VPN-link input and usage-check workflow.
+- Includes a Saved Links manager: save a label and a VLESS or Trojan subscription link, apply a saved link to the website field, or delete it.
+- Saved links are encrypted locally with AES-256-GCM using an Android Keystore key. No app backend or cloud sync is used for saved links.
+- Android backup is disabled to avoid copying the encrypted vault into device backups.
 
-## Build a test APK with GitHub Actions
-1. Open the repository's **Actions** tab.
-2. Choose **Build Android APK**.
-3. Select **Run workflow** on the `main` branch.
-4. Open the completed workflow run.
-5. Download the `byteforge-vpn-usage-debug-apk` artifact.
-6. Extract the downloaded ZIP and install `app-debug.apk` on your Android phone.
+## Build APK with GitHub Actions
+1. Open the repository's Actions tab.
+2. Choose Build Android APK.
+3. Select Run workflow on the main branch.
+4. Open the completed run and download the byteforge-vpn-usage-debug-apk artifact.
+5. Extract the artifact ZIP and install app-debug.apk on Android.
 
-The workflow creates a debug APK for device testing. It is not a Play Store release-signed APK.
+This is a debug APK for device testing, not a Play Store release-signed APK.
 
-## Important
-This app embeds the existing website and does not modify its server or backend. Test the VPN-link submission and usage result on a real Android device before relying on it. Only use VPN links you are authorized to check, and treat subscription links as secrets.
+## Security and use
+- VLESS/Trojan links contain credentials. Keep them private; never add real links to source files, GitHub issues, or screenshots.
+- The saved-link vault is local to this Android installation. Clearing app data or uninstalling the app can remove the saved links; there is no cloud recovery.
+- USE LINK attempts to insert the selected link into the website's VPN input. It does not submit the form; review the field and tap CHECK MY USAGE yourself.
+- If the website input cannot be found, the app copies the link to the clipboard for manual pasting.
