@@ -100,8 +100,13 @@ public class MainActivity extends FragmentActivity {
     private WebView webView;
     private ProgressBar progress;
     private TextView savedButton;
+    private FrameLayout pageFrame;
+    private View privacyOverlay;
+    private Bundle pendingWebViewState;
     private ActivityResultLauncher<ScanOptions> qrScanner;
     private String pendingBackupPassword;
+    private boolean webContentLoaded = false;
+    private boolean privacyLocked = false;
     private boolean lockPending = false;
     private boolean lockPromptShowing = false;
     private boolean skipNextPauseLock = false;
@@ -174,7 +179,7 @@ public class MainActivity extends FragmentActivity {
         savedButton.setOnClickListener(v -> showSavedLinksDialog());
         updateSavedButton();
 
-        FrameLayout pageFrame = new FrameLayout(this);
+        pageFrame = new FrameLayout(this);
         webView = new WebView(this);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -219,11 +224,21 @@ public class MainActivity extends FragmentActivity {
 
         root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(58)));
         root.addView(pageFrame, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
-        root.requestApplyInsets();
 
-        if (savedInstanceState == null) webView.loadUrl(HOME);
-        else webView.restoreState(savedInstanceState);
+        FrameLayout appRoot = new FrameLayout(this);
+        appRoot.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        createPrivacyOverlay(appRoot);
+        setContentView(appRoot);
+        appRoot.requestApplyInsets();
+
+        pendingWebViewState = savedInstanceState;
+        if (isPinEnabled()) {
+            // Always require authentication on a fresh app process start.
+            lockPending = true;
+            showPrivacyShield();
+        } else {
+            loadWebsiteAfterUnlock();
+        }
 
         requestNotificationPermissionIfNeeded();
         rescheduleAllReminders();
@@ -232,21 +247,31 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!isPinEnabled()) return;
+        if (!isPinEnabled()) {
+            if (privacyLocked) removePrivacyShield();
+            return;
+        }
+
         if (lockPending) {
             showUnlockPrompt();
             return;
         }
-        android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
-        long backgroundAt = prefs.getLong("background_at", 0L);
-        if (backgroundAt > 0L) {
+
+        if (privacyLocked) {
+            android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
+            long backgroundAt = prefs.getLong("background_at", 0L);
             int minutes = prefs.getInt("auto_lock_minutes", 0);
-            boolean shouldLock = minutes == 0 ||
+            boolean shouldLock = backgroundAt <= 0L || minutes == 0 ||
                 System.currentTimeMillis() - backgroundAt >= minutes * 60L * 1000L;
             prefs.edit().remove("background_at").apply();
+
             if (shouldLock) {
                 lockPending = true;
                 showUnlockPrompt();
+            } else {
+                // The timer has not elapsed: remove the privacy cover without
+                // asking for biometrics, while keeping the Recents snapshot masked.
+                removePrivacyShield();
             }
         }
     }
@@ -261,8 +286,98 @@ public class MainActivity extends FragmentActivity {
                 getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
                     .putLong("background_at", System.currentTimeMillis())
                     .apply();
+                // Hide the dashboard immediately so Android's Recents snapshot
+                // captures only the privacy screen.
+                showPrivacyShield();
+                int minutes = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE)
+                    .getInt("auto_lock_minutes", 0);
+                lockPending = minutes == 0;
             }
         }
+    }
+
+    private void createPrivacyOverlay(FrameLayout appRoot) {
+        LinearLayout cover = new LinearLayout(this);
+        cover.setOrientation(LinearLayout.VERTICAL);
+        cover.setGravity(Gravity.CENTER);
+        cover.setPadding(dp(28), dp(28), dp(28), dp(28));
+        cover.setBackgroundColor(BG);
+
+        TextView icon = new TextView(this);
+        icon.setText("◆");
+        icon.setTextColor(ACCENT);
+        icon.setTextSize(42);
+        icon.setGravity(Gravity.CENTER);
+        cover.addView(icon, new LinearLayout.LayoutParams(-1, dp(64)));
+
+        TextView title = new TextView(this);
+        title.setText("BYTEFORGE LOCKED");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(21);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleP = new LinearLayout.LayoutParams(-1, -2);
+        titleP.topMargin = dp(10);
+        cover.addView(title, titleP);
+
+        TextView description = new TextView(this);
+        description.setText("Your VPN dashboard is protected. Unlock to view your saved links and usage checker.");
+        description.setTextColor(MUTED);
+        description.setTextSize(13);
+        description.setGravity(Gravity.CENTER);
+        description.setLineSpacing(dp(3), 1.0f);
+        LinearLayout.LayoutParams descP = new LinearLayout.LayoutParams(-1, -2);
+        descP.topMargin = dp(9);
+        cover.addView(description, descP);
+
+        Button unlock = actionButton("UNLOCK APP", ACCENT, Color.rgb(4, 25, 34));
+        LinearLayout.LayoutParams unlockP = new LinearLayout.LayoutParams(-1, dp(50));
+        unlockP.topMargin = dp(28);
+        cover.addView(unlock, unlockP);
+        unlock.setOnClickListener(v -> showUnlockPrompt());
+
+        privacyOverlay = cover;
+        privacyOverlay.setVisibility(View.GONE);
+        appRoot.addView(privacyOverlay, new FrameLayout.LayoutParams(-1, -1));
+        privacyOverlay.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+    }
+
+    private void showPrivacyShield() {
+        privacyLocked = true;
+        if (webView != null) webView.setVisibility(View.GONE);
+        if (privacyOverlay != null) privacyOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void removePrivacyShield() {
+        privacyLocked = false;
+        if (privacyOverlay != null) privacyOverlay.setVisibility(View.GONE);
+        if (webView != null) webView.setVisibility(View.VISIBLE);
+        loadWebsiteAfterUnlock();
+    }
+
+    private void loadWebsiteAfterUnlock() {
+        if (webView == null || webContentLoaded) return;
+        if (pendingWebViewState != null) {
+            webView.restoreState(pendingWebViewState);
+            pendingWebViewState = null;
+        } else {
+            webView.loadUrl(HOME);
+        }
+        webContentLoaded = true;
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -1430,6 +1545,7 @@ public class MainActivity extends FragmentActivity {
             if (!isPinEnabled()) toast("Set an app PIN first.");
             else {
                 lockPending = true;
+                showPrivacyShield();
                 showUnlockPrompt();
             }
         });
@@ -1609,6 +1725,9 @@ public class MainActivity extends FragmentActivity {
                     showSecurityDialog();
                 } else {
                     lockPending = false;
+                    getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                        .remove("background_at").apply();
+                    removePrivacyShield();
                     toast("App unlocked.");
                 }
             }
@@ -1632,6 +1751,7 @@ public class MainActivity extends FragmentActivity {
 
     private void showUnlockPrompt() {
         if (!isPinEnabled() || !lockPending) return;
+        showPrivacyShield();
         if (isBiometricEnabled()) showBiometricPrompt(false);
         else showPinPrompt();
     }
@@ -1653,7 +1773,10 @@ public class MainActivity extends FragmentActivity {
                 if (verifyPin(input.getText().toString())) {
                     lockPending = false;
                     lockPromptShowing = false;
+                    getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                        .remove("background_at").apply();
                     dialog.dismiss();
+                    removePrivacyShield();
                 } else {
                     input.setError("Incorrect PIN");
                     input.setText("");
@@ -1780,7 +1903,7 @@ public class MainActivity extends FragmentActivity {
 
     @Override
     public void onBackPressed() {
-        if (lockPending) { showUnlockPrompt(); return; }
+        if (privacyLocked || lockPending) { showUnlockPrompt(); return; }
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
     }
