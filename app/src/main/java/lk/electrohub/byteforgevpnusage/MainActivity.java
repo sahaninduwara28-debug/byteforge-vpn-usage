@@ -234,9 +234,19 @@ public class MainActivity extends FragmentActivity {
 
         pendingWebViewState = savedInstanceState;
         if (isPinEnabled()) {
-            // Always require authentication on a fresh app process start.
-            lockPending = true;
-            showPrivacyShield();
+            android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
+            long backgroundAt = prefs.getLong("background_at", 0L);
+            int minutes = prefs.getInt("auto_lock_minutes", 0);
+            boolean shouldLock = backgroundAt <= 0L || minutes == 0 ||
+                System.currentTimeMillis() - backgroundAt >= minutes * 60L * 1000L;
+            if (shouldLock) {
+                lockPending = true;
+                showPrivacyShield();
+            } else {
+                // Honour 1-minute / 30-minute auto-lock selection across process restarts.
+                prefs.edit().remove("background_at").apply();
+                loadWebsiteAfterUnlock();
+            }
         } else {
             loadWebsiteAfterUnlock();
         }
