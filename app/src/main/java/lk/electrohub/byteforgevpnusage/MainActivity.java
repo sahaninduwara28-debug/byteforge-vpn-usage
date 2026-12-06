@@ -112,6 +112,7 @@ public class MainActivity extends FragmentActivity {
     private boolean skipNextPauseLock = false;
     private boolean allowResumeWithoutLock = false;
     private boolean notificationPermissionRequested = false;
+    private boolean rateLimitDialogShowing = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -214,6 +215,43 @@ public class MainActivity extends FragmentActivity {
                     return true;
                 }
                 return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (!url.startsWith(HOME)) return;
+
+                // Detect the site's own block page (normally returned as HTML/HTTP 200).
+                String inspect = "(function(){var t=(document.body&&document.body.innerText)||'';" +
+                    "var blocked=/Access Temporarily Blocked|Too many failed lookup attempts/i.test(t);" +
+                    "var m=t.match(/Unblocked at:\\s*([0-9]{4}-[0-9]{2}-[0-9]{2}\\s+[0-9]{2}:[0-9]{2}:[0-9]{2})/i);" +
+                    "return JSON.stringify({blocked:blocked,until:m?m[1]:''});})()";
+                view.evaluateJavascript(inspect, value -> {
+                    try {
+                        String json = new JSONArray("[" + value + "]").getString(0);
+                        JSONObject result = new JSONObject(json);
+                        if (result.optBoolean("blocked")) {
+                            showRateLimitNotice(result.optString("until", ""));
+                        } else {
+                            rateLimitDialogShowing = false;
+                            installLookupDebounce(view);
+                        }
+                    } catch (Exception ignored) {}
+                });
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                            android.webkit.WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame() && response.getStatusCode() == 429) {
+                    String retryAfter = "";
+                    if (response.getResponseHeaders() != null) {
+                        retryAfter = response.getResponseHeaders().get("Retry-After");
+                    }
+                    showRateLimitNotice(retryAfter == null ? "" : retryAfter);
+                }
             }
         });
 
@@ -411,6 +449,39 @@ public class MainActivity extends FragmentActivity {
         }
         webContentLoaded = true;
         requestNotificationPermissionIfNeeded();
+    }
+
+    private void installLookupDebounce(WebView view) {
+        // Prevent accidental rapid double-taps; this is a small client-side guard,
+        // not a replacement for the website's server-side rate limiting.
+        String script = "(function(){if(window.__byteForgeDebounceInstalled)return;" +
+            "window.__byteForgeDebounceInstalled=true;window.__byteForgeLastCheck=0;" +
+            "document.addEventListener('click',function(e){" +
+            "var b=e.target&&e.target.closest?e.target.closest('button,input[type=submit]'):null;" +
+            "if(!b)return;var label=((b.innerText||b.value||'')+'').trim().toUpperCase();" +
+            "if(label.indexOf('CHECK MY USAGE')<0)return;var now=Date.now();" +
+            "if(now-window.__byteForgeLastCheck<4000){e.preventDefault();e.stopImmediatePropagation();" +
+            "return false;}window.__byteForgeLastCheck=now;},true);})()";
+        view.evaluateJavascript(script, null);
+    }
+
+    private void showRateLimitNotice(String retryAt) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || rateLimitDialogShowing) return;
+            rateLimitDialogShowing = true;
+            String message = "The ByteForge website has temporarily limited requests from this public IP address. " +
+                "This is a website-side restriction, not an app crash.\n\n" +
+                (retryAt == null || retryAt.trim().isEmpty()
+                    ? "Please stop retrying and wait before checking again."
+                    : "Website response: " + retryAt.trim() + "\n\nWait until the website's stated time before checking again.") +
+                "\n\nByteForge will not automatically reload or repeat the lookup.";
+            new AlertDialog.Builder(this)
+                .setTitle("Usage checks temporarily limited")
+                .setMessage(message)
+                .setPositiveButton("OK", (dialog, which) -> rateLimitDialogShowing = false)
+                .setOnCancelListener(dialog -> rateLimitDialogShowing = false)
+                .show();
+        });
     }
 
     private void requestNotificationPermissionIfNeeded() {
