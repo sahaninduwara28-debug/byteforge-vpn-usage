@@ -27,9 +27,16 @@ public class ReminderReceiver extends BroadcastReceiver {
             manager.createNotificationChannel(channel);
         }
 
-        String text = stage == 1
-            ? name + " is due to expire tomorrow."
-            : name + " reaches its saved expiry date today.";
+        boolean showContent = context.getSharedPreferences("byteforge_security", Context.MODE_PRIVATE)
+            .getBoolean("show_notification_content", true);
+        String text;
+        if (showContent) {
+            text = stage == 1
+                ? name + " is due to expire tomorrow."
+                : name + " reaches its saved expiry date today.";
+        } else {
+            text = "A saved VPN subscription reminder is due.";
+        }
 
         android.app.Notification notification;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
