@@ -24,13 +24,25 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Reuse the same debug signing key so later APK updates can install
-      # over earlier test builds without an uninstall.
       - name: Restore stable debug signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: byteforge-android-debug-keystore-v1
+
+      - name: Create debug signing key if needed
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
