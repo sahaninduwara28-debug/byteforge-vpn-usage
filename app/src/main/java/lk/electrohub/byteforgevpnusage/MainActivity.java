@@ -136,7 +136,6 @@ public class MainActivity extends Activity {
         savedButton.setOnClickListener(v -> showSavedLinksDialog());
         topBar.addView(savedButton, new LinearLayout.LayoutParams(-2, dp(42)));
         updateSavedButton();
-        root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(58)));
 
         FrameLayout pageFrame = new FrameLayout(this);
         webView = new WebView(this);
