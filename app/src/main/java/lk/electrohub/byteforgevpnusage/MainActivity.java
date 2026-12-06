@@ -63,7 +63,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.security.spec.PBEKeySpec;
+import javax.crypto.spec.PBEKeySpec;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -1441,7 +1441,7 @@ public class MainActivity extends FragmentActivity {
 
     private String hostFromLink(String link) {
         try {
-            URI uri = new URI(link);
+            java.net.URI uri = new java.net.URI(link);
             return uri.getHost() == null ? "" : uri.getHost();
         } catch (Exception e) {
             return "";
