@@ -12,6 +12,9 @@ final class ReminderScheduler {
     private ReminderScheduler() {}
 
     static void schedule(Context context, JSONObject link) {
+        // Remove any previously scheduled alerts for this link before applying
+        // a changed expiry date, so stale "tomorrow" reminders cannot fire.
+        cancel(context, link);
         long expiry = link.optLong("expiryAt", 0L);
         if (expiry <= System.currentTimeMillis()) return;
         String id = link.optString("id", link.optString("name", "vpn") + link.optString("link", "").hashCode());
