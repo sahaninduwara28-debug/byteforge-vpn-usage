@@ -60,7 +60,6 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -398,6 +397,7 @@ public class MainActivity extends FragmentActivity {
             toast("Saved links could not be unlocked. No data was changed.");
             return;
         }
+        ensureLinkIds(data);
 
         Dialog dialog = new Dialog(this);
         LinearLayout panel = dialogPanel();
@@ -490,6 +490,7 @@ public class MainActivity extends FragmentActivity {
     private void renderSavedList(LinearLayout list, String query, String filter, Dialog parent) {
         JSONArray links = VaultStore.readLinks(this);
         if (links == null) return;
+        ensureLinkIds(links);
         list.removeAllViews();
 
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
@@ -604,12 +605,30 @@ public class MainActivity extends FragmentActivity {
         row.addView(button, p);
     }
 
+    private void ensureLinkIds(JSONArray links) {
+        boolean changed = false;
+        for (int i = 0; i < links.length(); i++) {
+            JSONObject item = links.optJSONObject(i);
+            if (item == null) continue;
+            if (item.optString("id", "").isEmpty()) {
+                try {
+                    item.put("id", UUID.randomUUID().toString());
+                    if (!item.has("folder") || item.optString("folder").trim().isEmpty()) item.put("folder", "General");
+                    if (!item.has("favorite")) item.put("favorite", false);
+                    changed = true;
+                } catch (Exception ignored) {}
+            }
+        }
+        if (changed && !VaultStore.writeLinks(this, links)) {
+            toast("Could not migrate older saved links. Existing data remains unchanged.");
+        }
+    }
+
     private String ensureLinkId(JSONObject item) {
         String id = item.optString("id", "");
         if (id.isEmpty()) {
             id = UUID.randomUUID().toString();
             try { item.put("id", id); } catch (Exception ignored) {}
-            saveLinksArray(VaultStore.readLinks(this));
         }
         return id;
     }
@@ -844,7 +863,7 @@ public class MainActivity extends FragmentActivity {
             String result;
             long started = System.currentTimeMillis();
             try {
-                URI uri = new URI(link);
+                java.net.URI uri = new java.net.URI(link);
                 String host = uri.getHost();
                 int port = uri.getPort();
                 String query = uri.getRawQuery() == null ? "" : uri.getRawQuery().toLowerCase(Locale.ROOT);
@@ -890,7 +909,7 @@ public class MainActivity extends FragmentActivity {
 
     private void saveCurrentUsage() {
         if (webView == null) return;
-        String script = "JSON.stringify({title:document.title,text:document.body?document.body.innerText:''})";
+        String script = "JSON.stringify((function(){var e=Array.from(document.querySelectorAll('input,textarea')).find(function(x){var p=(x.placeholder||'').toLowerCase();return p.indexOf('vless://')>=0||p.indexOf('trojan://')>=0;});var raw=e?(e.value||''):'';var authority=raw.indexOf('@')>=0?raw.substring(raw.lastIndexOf('@')+1):'';var server=authority.split(/[/:?]/)[0]||'Unknown';return {title:document.title,text:document.body?document.body.innerText:'',server:server};})())";
         webView.evaluateJavascript(script, value -> {
             try {
                 String decoded = new JSONArray("[" + value + "]").getString(0);
@@ -908,7 +927,7 @@ public class MainActivity extends FragmentActivity {
                 record.put("savedAt", System.currentTimeMillis());
                 record.put("pageTitle", page.optString("title", "VPN Usage"));
                 record.put("summary", extractTrafficLines(text));
-                record.put("server", getCurrentInputHost());
+                record.put("server", page.optString("server", "Unknown"));
                 history.put(record);
                 while (history.length() > 200) history.remove(0);
                 if (VaultStore.writeHistory(this, history)) {
@@ -938,10 +957,6 @@ public class MainActivity extends FragmentActivity {
         }
         if (result.length() == 0) return text.length() > 1800 ? text.substring(0, 1800) : text;
         return result.toString();
-    }
-
-    private String getCurrentInputHost() {
-        return "Unknown";
     }
 
     private void showUsageHistory() {
@@ -1183,6 +1198,13 @@ public class MainActivity extends FragmentActivity {
                 .setMessage("Restore " + links.length() + " saved links and " + history.length() + " usage snapshots? Current data will be replaced.")
                 .setNegativeButton("Cancel", (d, w) -> d.dismiss())
                 .setPositiveButton("Restore", (d, w) -> {
+                    JSONArray previous = VaultStore.readLinks(this);
+                    if (previous != null) {
+                        for (int i = 0; i < previous.length(); i++) {
+                            JSONObject oldItem = previous.optJSONObject(i);
+                            if (oldItem != null) ReminderScheduler.cancel(this, oldItem);
+                        }
+                    }
                     if (VaultStore.writeLinks(this, links) && VaultStore.writeHistory(this, history)) {
                         for (int i = 0; i < links.length(); i++) {
                             JSONObject item = links.optJSONObject(i);
