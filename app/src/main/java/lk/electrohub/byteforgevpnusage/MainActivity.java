@@ -111,6 +111,7 @@ public class MainActivity extends FragmentActivity {
     private boolean lockPromptShowing = false;
     private boolean skipNextPauseLock = false;
     private boolean allowResumeWithoutLock = false;
+    private boolean notificationPermissionRequested = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -253,7 +254,6 @@ public class MainActivity extends FragmentActivity {
             loadWebsiteAfterUnlock();
         }
 
-        requestNotificationPermissionIfNeeded();
         rescheduleAllReminders();
     }
 
@@ -407,12 +407,27 @@ public class MainActivity extends FragmentActivity {
             webView.loadUrl(HOME);
         }
         webContentLoaded = true;
+        requestNotificationPermissionIfNeeded();
     }
 
     private void requestNotificationPermissionIfNeeded() {
+        if (notificationPermissionRequested) return;
+        notificationPermissionRequested = true;
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            // Cover the dashboard while the Android permission sheet is active.
+            skipNextPauseLock = true;
+            allowResumeWithoutLock = true;
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 8501);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 8501) {
+            skipNextPauseLock = false;
+            if (!privacyLocked) allowResumeWithoutLock = false;
         }
     }
 
