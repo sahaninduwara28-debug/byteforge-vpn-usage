@@ -56,6 +56,21 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug
 
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE="$HOME/.android/debug.keystore"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          KEY_FP="$(keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d '[:space:]')"
+          APK_FP="$(unzip -p "$APK" META-INF/CERT.RSA | keytool -printcert -file /dev/stdin | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d '[:space:]')"
+          echo "Debug keystore SHA-256: $KEY_FP"
+          echo "APK certificate SHA-256: $APK_FP"
+          if [ -z "$KEY_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then
+            echo "APK is not signed with the persistent debug keystore."
+            exit 1
+          fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
