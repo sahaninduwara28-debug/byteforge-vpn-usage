@@ -22,3 +22,10 @@ This is a debug APK for device testing, not a Play Store release-signed APK.
 
 ## Security
 VLESS/Trojan subscription links contain credentials. Keep them private. The Saved Links vault is local to the device and encrypted with Android Keystore; uninstalling the app or clearing app data can remove saved links.
+
+## v2.0.2 security update
+- PIN-protected installations show a full-screen lock cover before loading the VPN dashboard.
+- The cover is shown when leaving the app, and the Android Recents preview is protected with FLAG_SECURE.
+- Biometric or PIN authentication is required according to the selected Immediately / 1 minute / 30 minutes policy, including after a process restart.
+- Approved system screens such as the QR scanner and Android file picker temporarily use the privacy cover without forcing a new unlock when returning.
+- Expiry reminders are cancelled before new expiry alarms are scheduled, preventing stale alerts after a date change.
