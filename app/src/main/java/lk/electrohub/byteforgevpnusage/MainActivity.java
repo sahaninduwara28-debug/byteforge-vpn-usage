@@ -1549,6 +1549,7 @@ public class MainActivity extends FragmentActivity {
                 lockPending = false;
                 dialog.dismiss();
                 toast("App PIN saved.");
+                showSecurityDialog();
             } catch (Exception e) { toast("Could not save PIN on this device."); }
         }));
         dialog.show();
@@ -1602,6 +1603,7 @@ public class MainActivity extends FragmentActivity {
                 if (setup) {
                     getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit().putBoolean("biometric_enabled", true).apply();
                     toast("Biometric unlock enabled.");
+                    showSecurityDialog();
                 } else {
                     lockPending = false;
                     toast("App unlocked.");
