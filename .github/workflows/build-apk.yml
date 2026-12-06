@@ -1,5 +1,9 @@
 name: Build Android APK
 
+concurrency:
+  group: byteforge-vpn-android-build
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   push:
@@ -28,7 +32,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: byteforge-android-debug-keystore-v1
+          key: byteforge-android-debug-keystore-v2
 
       - name: Create debug signing key if needed
         shell: bash
