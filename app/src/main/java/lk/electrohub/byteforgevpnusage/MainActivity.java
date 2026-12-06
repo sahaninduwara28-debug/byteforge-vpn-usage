@@ -229,15 +229,36 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (lockPending && isPinEnabled()) showUnlockPrompt();
+        if (!isPinEnabled()) return;
+        if (lockPending) {
+            showUnlockPrompt();
+            return;
+        }
+        android.content.SharedPreferences prefs = getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
+        long backgroundAt = prefs.getLong("background_at", 0L);
+        if (backgroundAt > 0L) {
+            int minutes = prefs.getInt("auto_lock_minutes", 0);
+            boolean shouldLock = minutes == 0 ||
+                System.currentTimeMillis() - backgroundAt >= minutes * 60L * 1000L;
+            prefs.edit().remove("background_at").apply();
+            if (shouldLock) {
+                lockPending = true;
+                showUnlockPrompt();
+            }
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         if (isPinEnabled()) {
-            if (skipNextPauseLock) skipNextPauseLock = false;
-            else lockPending = true;
+            if (skipNextPauseLock) {
+                skipNextPauseLock = false;
+            } else {
+                getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                    .putLong("background_at", System.currentTimeMillis())
+                    .apply();
+            }
         }
     }
 
@@ -1237,22 +1258,250 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void showSecurityDialog() {
-        LinearLayout panel = dialogPanel();
-        panel.addView(dialogHeading("Security & App Lock"));
-        panel.addView(dialogSubheading("PIN is stored as a salted password hash. Biometric checks use Android system prompts."));
-
-        addMenuButton(panel, isPinEnabled() ? "Change App PIN" : "Set App PIN", "Protect the app when you leave it", () -> setOrChangePin());
-        addMenuButton(panel, isBiometricEnabled() ? "Disable Biometric Unlock" : "Enable Biometric Unlock", "Use your phone's supported fingerprint or face biometric", () -> toggleBiometric());
-        addMenuButton(panel, "Lock App Now", "Lock this app immediately", () -> {
-            if (!isPinEnabled()) toast("Set a PIN first.");
-            else { lockPending = true; showUnlockPrompt(); }
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.rgb(11, 15, 18));
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(0, top, 0, bottom);
+            return insets;
         });
-        addMenuButton(panel, "Remove PIN Protection", "Disable PIN and biometric app lock", () -> removePin());
 
-        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(panel)
-            .setPositiveButton("Close", (d, w) -> d.dismiss())
-            .show();
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), 0, dp(20), 0);
+        TextView back = new TextView(this);
+        back.setText("‹");
+        back.setTextColor(Color.WHITE);
+        back.setTextSize(36);
+        back.setGravity(Gravity.CENTER);
+        header.addView(back, new LinearLayout.LayoutParams(dp(42), dp(58)));
+        back.setOnClickListener(v -> dialog.dismiss());
+
+        TextView heading = new TextView(this);
+        heading.setText("App lock");
+        heading.setTextColor(Color.WHITE);
+        heading.setTextSize(25);
+        LinearLayout.LayoutParams headingP = new LinearLayout.LayoutParams(0, -2, 1);
+        headingP.leftMargin = dp(10);
+        header.addView(heading, headingP);
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(66)));
+        page.addView(settingsDivider());
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(22), dp(18), dp(22), dp(24));
+
+        LinearLayout biometricRow = new LinearLayout(this);
+        biometricRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout biometricText = new LinearLayout(this);
+        biometricText.setOrientation(LinearLayout.VERTICAL);
+        biometricText.addView(settingTitle("Unlock with biometric"));
+        biometricText.addView(settingDescription(
+            "When enabled, use your fingerprint or another supported biometric to open ByteForge. You can still unlock with your app PIN."));
+        biometricRow.addView(biometricText, new LinearLayout.LayoutParams(0, -2, 1));
+
+        Switch biometricSwitch = new Switch(this);
+        tintSwitch(biometricSwitch);
+        biometricSwitch.setChecked(isBiometricEnabled());
+        biometricRow.addView(biometricSwitch, new LinearLayout.LayoutParams(-2, -2));
+        biometricSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (checked) {
+                if (!isPinEnabled()) {
+                    biometricSwitch.setChecked(false);
+                    new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle("Set an app PIN first")
+                        .setMessage("A PIN is kept as a fallback in case fingerprint authentication is unavailable.")
+                        .setNegativeButton("Cancel", (d, w) -> d.dismiss())
+                        .setPositiveButton("Set PIN", (d, w) -> {
+                            dialog.dismiss();
+                            setOrChangePin();
+                        })
+                        .show();
+                    return;
+                }
+                BiometricManager manager = BiometricManager.from(this);
+                if (manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    != BiometricManager.BIOMETRIC_SUCCESS) {
+                    biometricSwitch.setChecked(false);
+                    toast("No supported fingerprint or biometric is enrolled on this device.");
+                    return;
+                }
+                dialog.dismiss();
+                showBiometricPrompt(true);
+            } else {
+                getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("biometric_enabled", false).apply();
+                toast("Biometric unlock disabled.");
+            }
+        });
+        body.addView(biometricRow);
+        body.addView(settingsDivider());
+
+        TextView autoLabel = settingSectionLabel("Automatically lock");
+        LinearLayout.LayoutParams autoP = new LinearLayout.LayoutParams(-1, -2);
+        autoP.topMargin = dp(24);
+        autoP.bottomMargin = dp(12);
+        body.addView(autoLabel, autoP);
+
+        android.content.SharedPreferences securityPrefs =
+            getSharedPreferences(SECURITY_PREFS, MODE_PRIVATE);
+        int selectedMinutes = securityPrefs.getInt("auto_lock_minutes", 0);
+        android.widget.RadioGroup radioGroup = new android.widget.RadioGroup(this);
+        radioGroup.setOrientation(android.widget.RadioGroup.VERTICAL);
+        radioGroup.addView(lockRadio("Immediately", 0, selectedMinutes));
+        radioGroup.addView(lockRadio("After 1 minute", 1, selectedMinutes));
+        radioGroup.addView(lockRadio("After 30 minutes", 30, selectedMinutes));
+        radioGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            int minutes = checkedId == 101 ? 1 : checkedId == 130 ? 30 : 0;
+            securityPrefs.edit().putInt("auto_lock_minutes", minutes).apply();
+        });
+        body.addView(radioGroup);
+        body.addView(settingsDivider());
+
+        LinearLayout notificationRow = new LinearLayout(this);
+        notificationRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout notificationText = new LinearLayout(this);
+        notificationText.setOrientation(LinearLayout.VERTICAL);
+        notificationText.addView(settingTitle("Show content in notifications"));
+        notificationText.addView(settingDescription(
+            "Show the saved VPN link name in expiry reminders. VPN credentials are never shown in notifications."));
+        notificationRow.addView(notificationText, new LinearLayout.LayoutParams(0, -2, 1));
+
+        Switch notificationSwitch = new Switch(this);
+        tintSwitch(notificationSwitch);
+        notificationSwitch.setChecked(securityPrefs.getBoolean("show_notification_content", true));
+        notificationRow.addView(notificationSwitch, new LinearLayout.LayoutParams(-2, -2));
+        notificationSwitch.setOnCheckedChangeListener((button, checked) ->
+            securityPrefs.edit().putBoolean("show_notification_content", checked).apply());
+        LinearLayout.LayoutParams notificationP = new LinearLayout.LayoutParams(-1, -2);
+        notificationP.topMargin = dp(18);
+        notificationP.bottomMargin = dp(18);
+        body.addView(notificationRow, notificationP);
+        body.addView(settingsDivider());
+
+        TextView pinHeading = settingSectionLabel("App PIN");
+        LinearLayout.LayoutParams pinHeadingP = new LinearLayout.LayoutParams(-1, -2);
+        pinHeadingP.topMargin = dp(20);
+        body.addView(pinHeading, pinHeadingP);
+        Button pinButton = actionButton(isPinEnabled() ? "CHANGE APP PIN" : "SET APP PIN",
+            Color.rgb(27, 43, 63), Color.WHITE);
+        LinearLayout.LayoutParams pinP = new LinearLayout.LayoutParams(-1, dp(46));
+        pinP.topMargin = dp(10);
+        body.addView(pinButton, pinP);
+        pinButton.setOnClickListener(v -> {
+            dialog.dismiss();
+            setOrChangePin();
+        });
+
+        if (isPinEnabled()) {
+            Button removePinButton = actionButton("REMOVE PIN PROTECTION",
+                Color.rgb(48, 36, 48), Color.rgb(255, 172, 181));
+            LinearLayout.LayoutParams removeP = new LinearLayout.LayoutParams(-1, dp(44));
+            removeP.topMargin = dp(8);
+            body.addView(removePinButton, removeP);
+            removePinButton.setOnClickListener(v -> {
+                dialog.dismiss();
+                removePin();
+            });
+        }
+
+        Button lockNow = actionButton("LOCK APP NOW", ACCENT, Color.rgb(4, 25, 34));
+        LinearLayout.LayoutParams lockP = new LinearLayout.LayoutParams(-1, dp(46));
+        lockP.topMargin = dp(16);
+        body.addView(lockNow, lockP);
+        lockNow.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (!isPinEnabled()) toast("Set an app PIN first.");
+            else {
+                lockPending = true;
+                showUnlockPrompt();
+            }
+        });
+
+        scroll.addView(body);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        dialog.setContentView(page);
+        dialog.setCancelable(true);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.rgb(11, 15, 18)));
+            dialog.getWindow().setLayout(-1, -1);
+            dialog.getWindow().setStatusBarColor(Color.rgb(11, 15, 18));
+            dialog.getWindow().setNavigationBarColor(Color.rgb(11, 15, 18));
+            dialog.getWindow().getDecorView().setSystemUiVisibility(0);
+        }
+        page.requestApplyInsets();
+    }
+
+    private View settingsDivider() {
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(37, 43, 47));
+        divider.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(1)));
+        return divider;
+    }
+
+    private TextView settingTitle(String value) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(Color.rgb(245, 247, 248));
+        text.setTextSize(16);
+        return text;
+    }
+
+    private TextView settingDescription(String value) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(Color.rgb(151, 159, 164));
+        text.setTextSize(14);
+        text.setLineSpacing(dp(3), 1.0f);
+        return text;
+    }
+
+    private TextView settingSectionLabel(String value) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(Color.rgb(151, 159, 164));
+        text.setTextSize(14);
+        return text;
+    }
+
+    private RadioButton lockRadio(String label, int minutes, int selected) {
+        RadioButton radio = new RadioButton(this);
+        radio.setId(100 + minutes);
+        radio.setText(label);
+        radio.setTextColor(Color.rgb(245, 247, 248));
+        radio.setTextSize(16);
+        radio.setButtonTintList(new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+            new int[]{ACCENT, Color.rgb(74, 83, 88)}));
+        radio.setMinHeight(dp(64));
+        radio.setPadding(0, dp(5), 0, dp(5));
+        radio.setChecked(minutes == selected);
+        return radio;
+    }
+
+    private void tintSwitch(Switch control) {
+        android.content.res.ColorStateList thumb = new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+            new int[]{Color.WHITE, Color.rgb(190, 197, 201)});
+        android.content.res.ColorStateList track = new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+            new int[]{Color.rgb(33, 190, 112), Color.rgb(72, 81, 86)});
+        control.setThumbTintList(thumb);
+        control.setTrackTintList(track);
     }
 
     private boolean isPinEnabled() {
