@@ -161,7 +161,7 @@ public class MainActivity extends FragmentActivity {
         title.setTextSize(16);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         TextView subtitle = new TextView(this);
-        subtitle.setText("VPN USAGE  •  v2.0");
+        subtitle.setText("VPN USAGE  •  v2.0.2");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(9);
         subtitle.setLetterSpacing(0.08f);
