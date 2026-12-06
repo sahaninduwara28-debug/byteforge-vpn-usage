@@ -62,11 +62,20 @@ jobs:
           set -euo pipefail
           KEYSTORE="$HOME/.android/debug.keystore"
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          KEY_FP="$(keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d '[:space:]')"
-          APK_FP="$(unzip -p "$APK" META-INF/CERT.RSA | keytool -printcert -file /dev/stdin | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d '[:space:]')"
+          KEY_DETAILS="$RUNNER_TEMP/debug-key-details.txt"
+          APK_CERT="$RUNNER_TEMP/apk-cert.rsa"
+          APK_DETAILS="$RUNNER_TEMP/apk-cert-details.txt"
+
+          keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey > "$KEY_DETAILS"
+          unzip -p "$APK" META-INF/CERT.RSA > "$APK_CERT"
+          keytool -printcert -file "$APK_CERT" > "$APK_DETAILS"
+
+          KEY_FP="$(grep -m 1 'SHA256:' "$KEY_DETAILS" | sed 's/.*SHA256: //' | tr -d '[:space:]')"
+          APK_FP="$(grep -m 1 'SHA256:' "$APK_DETAILS" | sed 's/.*SHA256: //' | tr -d '[:space:]')"
+
           echo "Debug keystore SHA-256: $KEY_FP"
           echo "APK certificate SHA-256: $APK_FP"
-          if [ -z "$KEY_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then
+          if [ -z "$KEY_FP" ] || [ -z "$APK_FP" ] || [ "$KEY_FP" != "$APK_FP" ]; then
             echo "APK is not signed with the persistent debug keystore."
             exit 1
           fi
