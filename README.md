@@ -3,23 +3,22 @@
 Native Android WebView app for the existing ByteForge VPN usage checker.
 
 ## Features
-- Opens the original website: https://vpndatausage.electrohub.lk/usage
-- Keeps the website's own VPN-link input and usage-check workflow.
-- Includes a Saved Links manager: save a label and a VLESS or Trojan subscription link, apply a saved link to the website field, or delete it.
-- Saved links are encrypted locally with AES-256-GCM using an Android Keystore key. No app backend or cloud sync is used for saved links.
-- Android backup is disabled to avoid copying the encrypted vault into device backups.
+- Opens the original ByteForge VPN usage checker.
+- Saved Links manager for VLESS and Trojan links.
+- Saved links are encrypted locally with AES-256-GCM using an Android Keystore key.
+- System-bar insets are applied so the Android notification/status bar and gesture bar do not cover app controls.
+- About Us section includes founder/developer and contact links.
+- Android back navigation and page-load progress indicator.
 
-## Build APK with GitHub Actions
-1. Open the repository's Actions tab.
-2. Choose Build Android APK.
-3. Select Run workflow on the main branch.
-4. Open the completed run and download the byteforge-vpn-usage-debug-apk artifact.
-5. Extract the artifact ZIP and install app-debug.apk on Android.
+## About
+Founder & Developer: Sahan Induwara  
+Email: sahaninduwara28@gmail.com  
+Facebook Page: https://www.facebook.com/share/1SQP3DHATm/
+
+## Build
+Run the **Build Android APK** workflow from the Actions tab, then download the `byteforge-vpn-usage-debug-apk` artifact.
 
 This is a debug APK for device testing, not a Play Store release-signed APK.
 
-## Security and use
-- VLESS/Trojan links contain credentials. Keep them private; never add real links to source files, GitHub issues, or screenshots.
-- The saved-link vault is local to this Android installation. Clearing app data or uninstalling the app can remove the saved links; there is no cloud recovery.
-- USE LINK attempts to insert the selected link into the website's VPN input. It does not submit the form; review the field and tap CHECK MY USAGE yourself.
-- If the website input cannot be found, the app copies the link to the clipboard for manual pasting.
+## Security
+VLESS/Trojan subscription links contain credentials. Keep them private. The Saved Links vault is local to the device and encrypted with Android Keystore; uninstalling the app or clearing app data can remove saved links.
