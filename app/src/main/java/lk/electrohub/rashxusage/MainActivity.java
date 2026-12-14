@@ -939,7 +939,7 @@ public class MainActivity extends FragmentActivity {
             card.addView(row1, rowP);
 
             LinearLayout row2 = new LinearLayout(this);
-            Button use = actionButton("OPEN LINK", ACCENT, Color.rgb(4, 25, 34));
+            Button use = actionButton("USE LINK", ACCENT, Color.rgb(4, 25, 34));
             Button delete = actionButton("DELETE", Color.rgb(48, 36, 48), Color.rgb(255, 172, 181));
             addWeighted(row2, use);
             addWeighted(row2, delete);
@@ -1203,13 +1203,49 @@ public class MainActivity extends FragmentActivity {
 
     private void useSavedLink(String link, Dialog dialog) {
         dialog.dismiss();
-        try {
-            Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
-            startActivity(Intent.createChooser(open, "Open VPN link with"));
-        } catch (Exception e) {
+        if (webView == null) {
             copyToClipboard(link);
-            toast("No compatible VPN app was found. VPN link copied to clipboard.");
+            toast("RashX page is unavailable. VPN link copied to clipboard.");
+            return;
         }
+
+        String quoted = JSONObject.quote(link);
+        String script =
+            "(function(){" +
+            "try{" +
+            "var fields=Array.from(document.querySelectorAll('input:not([type=hidden]),textarea'));" +
+            "function visible(e){return !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);}" +
+            "function score(e){" +
+            "var p=(e.placeholder||'').toLowerCase(),n=(e.name||'').toLowerCase()," +
+            "a=(e.getAttribute('aria-label')||'').toLowerCase(),i=(e.id||'').toLowerCase();" +
+            "var label='';if(e.labels){Array.from(e.labels).forEach(function(l){label+=' '+(l.innerText||'');});}" +
+            "var text=(p+' '+n+' '+a+' '+i+' '+label).toLowerCase();" +
+            "if(text.indexOf('subscription')>=0)return 100;" +
+            "if(text.indexOf('vless')>=0||text.indexOf('trojan')>=0)return 90;" +
+            "if(text.indexOf('vpn link')>=0)return 80;" +
+            "if((e.type||'').toLowerCase()==='url'&&visible(e))return 20;" +
+            "return 0;}" +
+            "fields=fields.filter(function(e){return visible(e)&&!e.disabled&&score(e)>0;});" +
+            "fields.sort(function(a,b){return score(b)-score(a);});" +
+            "var e=fields.length?fields[0]:null;if(!e)return false;" +
+            "e.focus();" +
+            "var proto=(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype);" +
+            "var setter=Object.getOwnPropertyDescriptor(proto,'value');" +
+            "if(setter&&setter.set)setter.set.call(e," + quoted + ");else e.value=" + quoted + ";" +
+            "e.dispatchEvent(new Event('input',{bubbles:true}));" +
+            "e.dispatchEvent(new Event('change',{bubbles:true}));" +
+            "return true;" +
+            "}catch(err){return false;}" +
+            "})()";
+
+        webView.evaluateJavascript(script, result -> {
+            if ("true".equals(result)) {
+                toast("VPN link inserted into RashX. Review it and tap Check Usage.");
+            } else {
+                copyToClipboard(link);
+                toast("Subscription field was not found. VPN link copied; paste it into RashX.");
+            }
+        });
     }
 
     private void runServerHealth(String name, String link) {
