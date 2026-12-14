@@ -49,7 +49,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         } else {
             notification = new android.app.Notification.Builder(context)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("ByteForge VPN reminder")
+                .setContentTitle("RashX subscription reminder")
                 .setContentText(text)
                 .setAutoCancel(true)
                 .build();
