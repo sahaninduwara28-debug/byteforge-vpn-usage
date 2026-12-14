@@ -673,31 +673,80 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void showAboutDialog() {
+        final String developerEmail = "sahaninduwara28@gmail.com";
+        final String facebookPage = "https://www.facebook.com/share/1SQP3DHATm/";
+
         LinearLayout content = dialogPanel();
+
         TextView brand = dialogHeading("RASHX USAGE");
         brand.setTextColor(ACCENT);
         content.addView(brand);
         content.addView(dialogSubheading("Usage dashboard for the RashX subscription service."));
 
+        TextView developerHeading = new TextView(this);
+        developerHeading.setText("DEVELOPED BY");
+        developerHeading.setTextColor(ACCENT);
+        developerHeading.setTextSize(11);
+        developerHeading.setLetterSpacing(0.12f);
+        developerHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams developerHeadingP = new LinearLayout.LayoutParams(-1, -2);
+        developerHeadingP.topMargin = dp(20);
+        content.addView(developerHeading, developerHeadingP);
+
+        TextView founder = new TextView(this);
+        founder.setText("Sahan Induwara\\nFounder & Developer");
+        founder.setTextColor(Color.WHITE);
+        founder.setTextSize(16);
+        founder.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams founderP = new LinearLayout.LayoutParams(-1, -2);
+        founderP.topMargin = dp(7);
+        content.addView(founder, founderP);
+
         TextView detail = new TextView(this);
-        detail.setText("This Android app opens the official RashX Usage website and adds local subscription management, usage history, reminders and app security tools.");
-        detail.setTextColor(Color.WHITE);
+        detail.setText("This Android app brings the official RashX Usage website together with subscription management, usage history, reminders and app security tools.");
+        detail.setTextColor(MUTED);
         detail.setTextSize(13);
         detail.setLineSpacing(dp(3), 1.0f);
         LinearLayout.LayoutParams detailP = new LinearLayout.LayoutParams(-1, -2);
-        detailP.topMargin = dp(16);
+        detailP.topMargin = dp(12);
         content.addView(detail, detailP);
 
+        Button email = actionButton("✉  " + developerEmail, Color.rgb(18, 48, 62), ACCENT);
+        LinearLayout.LayoutParams emailP = new LinearLayout.LayoutParams(-1, dp(44));
+        emailP.topMargin = dp(16);
+        content.addView(email, emailP);
+        email.setOnClickListener(v -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + developerEmail));
+                intent.putExtra(Intent.EXTRA_SUBJECT, "RashX Usage");
+                startActivity(intent);
+            } catch (Exception e) {
+                toast("No email app is available.");
+            }
+        });
+
+        Button facebook = actionButton("f   Facebook Page", Color.rgb(18, 48, 62), Color.WHITE);
+        LinearLayout.LayoutParams facebookP = new LinearLayout.LayoutParams(-1, dp(44));
+        facebookP.topMargin = dp(8);
+        content.addView(facebook, facebookP);
+        facebook.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(facebookPage)));
+            } catch (Exception e) {
+                toast("Could not open Facebook.");
+            }
+        });
+
         Button website = actionButton("OPEN RASHX USAGE WEBSITE", Color.rgb(18, 48, 62), ACCENT);
-        LinearLayout.LayoutParams websiteP = new LinearLayout.LayoutParams(-1, dp(46));
-        websiteP.topMargin = dp(14);
+        LinearLayout.LayoutParams websiteP = new LinearLayout.LayoutParams(-1, dp(44));
+        websiteP.topMargin = dp(8);
         content.addView(website, websiteP);
         website.setOnClickListener(v -> {
             if (webView != null) webView.loadUrl(HOME);
         });
 
         new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("About RashX")
+            .setTitle("About Us")
             .setView(content)
             .setPositiveButton("Close", (d, w) -> d.dismiss())
             .show();
