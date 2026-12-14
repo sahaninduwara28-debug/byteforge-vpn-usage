@@ -1265,7 +1265,7 @@ public class MainActivity extends FragmentActivity {
     private String extractTrafficLines(String text) {
         StringBuilder result = new StringBuilder();
         String[] lines = text.split("\\n");
-        Pattern p = Pattern.compile("(?i)(upload|download|used|usage|remaining|left|traffic|total|expire|expiry|limit).{0,100}\\b\\d+(?:[.,]\\d+)?\\s*(?:KB|MB|GB|TB)\\b");
+        Pattern p = Pattern.compile("(?i)(upload|download|used|usage|remaining|traffic|total|expire|expiry|limit).{0,100}\\b\\d+(?:[.,]\\d+)?\\s*(?:KB|MB|GB|TB)\\b|\\b\\d+(?:[.,]\\d+)?\\s*(?:KB|MB|GB|TB)\\s*(?:LEFT|REMAINING)\\b");
         for (String line : lines) {
             String trimmed = line.trim();
             if (!trimmed.isEmpty() && p.matcher(trimmed).find()) {
@@ -1424,7 +1424,7 @@ public class MainActivity extends FragmentActivity {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("application/octet-stream");
-            intent.putExtra(Intent.EXTRA_TITLE, "RashX-Usage-Backup-" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()) + ".bfgbackup");
+            intent.putExtra(Intent.EXTRA_TITLE, "RashX-Usage-Backup-" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()) + ".rashxbackup");
             try {
                 skipNextPauseLock = true;
                 allowResumeWithoutLock = true;
