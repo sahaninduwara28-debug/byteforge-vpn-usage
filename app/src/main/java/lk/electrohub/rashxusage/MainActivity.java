@@ -530,14 +530,14 @@ public class MainActivity extends FragmentActivity {
     private void installLookupDebounce(WebView view) {
         // Prevent accidental rapid double-taps; this is a small client-side guard,
         // not a replacement for the website's server-side rate limiting.
-        String script = "(function(){if(window.__byteForgeDebounceInstalled)return;" +
-            "window.__byteForgeDebounceInstalled=true;window.__byteForgeLastCheck=0;" +
+        String script = "(function(){if(window.__rashxDebounceInstalled)return;" +
+            "window.__rashxDebounceInstalled=true;window.__rashxLastCheck=0;" +
             "document.addEventListener('click',function(e){" +
             "var b=e.target&&e.target.closest?e.target.closest('button,input[type=submit]'):null;" +
             "if(!b)return;var label=((b.innerText||b.value||'')+'').trim().toUpperCase();" +
             "if(label.indexOf('CHECK MY USAGE')<0 && label.indexOf('CHECK USAGE')<0)return;var now=Date.now();" +
-            "if(now-window.__byteForgeLastCheck<4000){e.preventDefault();e.stopImmediatePropagation();" +
-            "return false;}window.__byteForgeLastCheck=now;},true);})()";
+            "if(now-window.__rashxLastCheck<4000){e.preventDefault();e.stopImmediatePropagation();" +
+            "return false;}window.__rashxLastCheck=now;},true);})()";
         view.evaluateJavascript(script, null);
     }
 
@@ -612,7 +612,7 @@ public class MainActivity extends FragmentActivity {
         addMenuButton(panel, "Usage History & Analytics", "Review saved snapshots and recent activity", () -> showUsageHistory());
         addMenuButton(panel, "Encrypted Backup", "Export subscriptions, folders, expiry dates and history", () -> startEncryptedBackup());
         addMenuButton(panel, "Restore Backup", "Restore a password-protected RashX backup", () -> startRestore());
-        addMenuButton(panel, "About Us", "Founder and contact details", () -> showAboutDialog());
+        addMenuButton(panel, "About Us", "RashX website and app information", () -> showAboutDialog());
 
         new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setView(panel)
@@ -840,7 +840,7 @@ public class MainActivity extends FragmentActivity {
 
         for (JSONObject item : matching) {
             String id = ensureLinkId(item);
-            String name = item.optString("name", "VPN Link");
+            String name = item.optString("name", "Subscription");
             String link = item.optString("link", "");
             String folder = item.optString("folder", "General");
             boolean favorite = item.optBoolean("favorite", false);
@@ -1244,7 +1244,7 @@ public class MainActivity extends FragmentActivity {
                 JSONObject record = new JSONObject();
                 record.put("id", UUID.randomUUID().toString());
                 record.put("savedAt", System.currentTimeMillis());
-                record.put("pageTitle", page.optString("title", "VPN Usage"));
+                record.put("pageTitle", page.optString("title", "RashX Usage"));
                 record.put("summary", extractTrafficLines(text));
                 record.put("server", page.optString("server", "Unknown"));
                 history.put(record);
@@ -1410,7 +1410,7 @@ public class MainActivity extends FragmentActivity {
         form.addView(confirm, new LinearLayout.LayoutParams(-1, dp(48)));
         AlertDialog dialog = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle("Create Encrypted Backup")
-            .setMessage("Your saved VPN links and usage history will be encrypted before export. Remember this password; it cannot be recovered.")
+            .setMessage("Your saved subscriptions and usage history will be encrypted before export. Remember this password; it cannot be recovered.")
             .setView(form)
             .setNegativeButton("Cancel", (d, w) -> d.dismiss())
             .setPositiveButton("Choose file", null)
@@ -1522,7 +1522,7 @@ public class MainActivity extends FragmentActivity {
             byte[] file = readLimited(uri, 5 * 1024 * 1024);
             String json = EncryptedBackup.decrypt(file, password.toCharArray());
             JSONObject payload = new JSONObject(json);
-            if (!"byteforge-vpn-backup/v1".equals(payload.optString("schema"))) {
+            if (!"rashx-usage-backup/v1".equals(payload.optString("schema"))) {
                 throw new IllegalArgumentException("This is not a supported RashX backup.");
             }
             JSONArray links = payload.optJSONArray("links");
@@ -2234,7 +2234,7 @@ public class MainActivity extends FragmentActivity {
 
     private void copyToClipboard(String link) {
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText("VPN link", link));
+        clipboard.setPrimaryClip(ClipData.newPlainText("Subscription URL", link));
     }
 
     private void toast(String message) {
