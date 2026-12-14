@@ -43,17 +43,21 @@ public class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(0, 214, 184);
     private static final int MUTED = Color.rgb(147, 164, 188);
     private static final int FILE_CHOOSER_REQUEST = 1401;
+    private static final String PREFS = "rashx_app_preferences";
 
     private WebView webView;
     private ProgressBar progress;
     private FrameLayout pageFrame;
     private View errorPanel;
     private ValueCallback<Uri[]> filePathCallback;
+    private TextView liteButton;
+    private boolean liteMode = true;
     private boolean rateLimitDialogShowing = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        liteMode = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("lite_mode", true);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
@@ -97,6 +101,17 @@ public class MainActivity extends Activity {
         brand.addView(subtitle);
         toolbar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
 
+        liteButton = new TextView(this);
+        liteButton.setTextSize(10);
+        liteButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        liteButton.setGravity(Gravity.CENTER);
+        liteButton.setPadding(dp(11), dp(10), dp(11), dp(10));
+        LinearLayout.LayoutParams liteParams = new LinearLayout.LayoutParams(-2, dp(42));
+        liteParams.rightMargin = dp(7);
+        toolbar.addView(liteButton, liteParams);
+        updateLiteButton();
+        liteButton.setOnClickListener(v -> toggleLiteMode());
+
         TextView reload = new TextView(this);
         reload.setText("↻  RELOAD");
         reload.setTextColor(Color.rgb(4, 28, 34));
@@ -113,6 +128,7 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(BG);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -125,6 +141,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setMediaPlaybackRequiresUserGesture(liteMode);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.setSafeBrowsingEnabled(true);
         }
@@ -182,7 +199,9 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 progress.setVisibility(View.GONE);
-                CookieManager.getInstance().flush();
+                if (isRashxHost(url)) applyLiteMode(view);
+                // Cookie persistence is flushed in onPause rather than doing
+                // synchronous disk work on the page-finished UI callback.
             }
 
             @Override
@@ -240,6 +259,66 @@ public class MainActivity extends Activity {
             android.webkit.WebBackForwardList restored = webView.restoreState(savedInstanceState);
             if (restored == null || restored.getSize() == 0) webView.loadUrl(HOME);
         }
+    }
+
+    private boolean isRashxHost(String url) {
+        try {
+            String host = Uri.parse(url).getHost();
+            return "usage.rashx.online".equalsIgnoreCase(host);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void updateLiteButton() {
+        if (liteButton == null) return;
+        liteButton.setText(liteMode ? "⚡ LITE ON" : "LITE OFF");
+        liteButton.setTextColor(liteMode ? Color.rgb(4, 28, 34) : Color.WHITE);
+        liteButton.setBackground(roundRect(
+            liteMode ? ACCENT : Color.rgb(27, 43, 63), 22));
+    }
+
+    private void toggleLiteMode() {
+        liteMode = !liteMode;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean("lite_mode", liteMode).apply();
+        updateLiteButton();
+        if (webView != null) {
+            webView.getSettings().setMediaPlaybackRequiresUserGesture(liteMode);
+            applyLiteMode(webView);
+        }
+        Toast.makeText(this,
+            liteMode
+                ? "Lite Mode ON: animations and background video reduced."
+                : "Lite Mode OFF: normal website effects enabled.",
+            Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyLiteMode(WebView view) {
+        if (view == null) return;
+        String script;
+        if (liteMode) {
+            script = "(function(){try{" +
+                "window.__rashxLiteMode=true;" +
+                "var id='__rashx_lite_mode_style';" +
+                "var s=document.getElementById(id);" +
+                "if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}" +
+                "s.textContent='*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition-duration:0s!important;scroll-behavior:auto!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}video{display:none!important}';" +
+                "function stopVideos(root){var list=[];if(root&&root.tagName==='VIDEO')list.push(root);" +
+                "if(root&&root.querySelectorAll)list=list.concat(Array.from(root.querySelectorAll('video')));" +
+                "list.forEach(function(v){if(!v.__rashxLiteListener){v.__rashxLiteListener=true;v.addEventListener('play',function(){if(window.__rashxLiteMode){try{v.pause();}catch(e){}}});}" +
+                "try{v.pause();v.preload='none';}catch(e){}});}" +
+                "stopVideos(document);" +
+                "if(!window.__rashxLiteObserver&&document.documentElement){window.__rashxLiteObserver=new MutationObserver(function(records){records.forEach(function(r){r.addedNodes.forEach(stopVideos);});});window.__rashxLiteObserver.observe(document.documentElement,{childList:true,subtree:true});}" +
+                "}catch(e){}})();";
+        } else {
+            script = "(function(){try{" +
+                "window.__rashxLiteMode=false;" +
+                "var s=document.getElementById('__rashx_lite_mode_style');if(s)s.remove();" +
+                "document.querySelectorAll('video').forEach(function(v){try{v.preload='metadata';}catch(e){}});" +
+                "}catch(e){}})();";
+        }
+        view.evaluateJavascript(script, null);
     }
 
     private boolean handleUrl(Uri uri) {
@@ -392,6 +471,13 @@ public class MainActivity extends Activity {
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
         }
+    }
+
+    @Override
+    protected void onPause() {
+        // Persist website cookies when leaving the app, not during every page render.
+        CookieManager.getInstance().flush();
+        super.onPause();
     }
 
     @Override
