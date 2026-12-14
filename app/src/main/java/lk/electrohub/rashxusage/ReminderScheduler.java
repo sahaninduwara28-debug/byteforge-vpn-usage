@@ -18,7 +18,7 @@ final class ReminderScheduler {
         long expiry = link.optLong("expiryAt", 0L);
         if (expiry <= System.currentTimeMillis()) return;
         String id = link.optString("id", link.optString("name", "vpn") + link.optString("link", "").hashCode());
-        String name = link.optString("name", "VPN link");
+        String name = link.optString("name", "Subscription");
         long dayBefore = expiry - 24L * 60L * 60L * 1000L;
         if (dayBefore > System.currentTimeMillis()) set(context, id, name, dayBefore, 1);
         set(context, id, name, expiry, 2);
@@ -34,7 +34,7 @@ final class ReminderScheduler {
         Intent intent = new Intent(context, ReminderReceiver.class);
         intent.putExtra("link_name", name);
         intent.putExtra("stage", stage);
-        intent.setAction("lk.electrohub.byteforgevpnusage.EXPIRY." + id + "." + stage);
+        intent.setAction("lk.electrohub.rashxusage.EXPIRY." + id + "." + stage);
         PendingIntent pending = PendingIntent.getBroadcast(
             context, (id + stage).hashCode() & 0x7fffffff, intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -50,7 +50,7 @@ final class ReminderScheduler {
 
     private static void cancelOne(Context context, String id, int stage) {
         Intent intent = new Intent(context, ReminderReceiver.class);
-        intent.setAction("lk.electrohub.byteforgevpnusage.EXPIRY." + id + "." + stage);
+        intent.setAction("lk.electrohub.rashxusage.EXPIRY." + id + "." + stage);
         PendingIntent pending = PendingIntent.getBroadcast(
             context, (id + stage).hashCode() & 0x7fffffff, intent,
             PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
