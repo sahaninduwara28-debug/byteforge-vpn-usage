@@ -136,10 +136,10 @@ public class MainActivity extends FragmentActivity {
             skipNextPauseLock = false;
             if (result.getContents() == null) return;
             String scanned = result.getContents().trim();
-            if (isSubscriptionLink(scanned)) {
+            if (isVpnConfigLink(scanned)) {
                 showAddLinkDialog(scanned, suggestName(scanned));
             } else {
-                Toast.makeText(this, "QR code does not contain a valid HTTPS subscription URL.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "QR code does not contain a valid VLESS or Trojan link.", Toast.LENGTH_LONG).show();
             }
         });
 
@@ -175,7 +175,7 @@ public class MainActivity extends FragmentActivity {
         title.setTextSize(16);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         TextView subtitle = new TextView(this);
-        subtitle.setText("USAGE PORTAL  •  v2.0.0");
+        subtitle.setText("USAGE PORTAL  •  v2.0.2");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(9);
         subtitle.setLetterSpacing(0.08f);
@@ -703,7 +703,7 @@ public class MainActivity extends FragmentActivity {
         content.addView(founder, founderP);
 
         TextView detail = new TextView(this);
-        detail.setText("This Android app brings the official RashX Usage website together with subscription management, usage history, reminders and app security tools.");
+        detail.setText("This Android app brings the official RashX Usage website together with saved VLESS / Trojan links, usage history, reminders and app security tools.");
         detail.setTextColor(MUTED);
         detail.setTextSize(13);
         detail.setLineSpacing(dp(3), 1.0f);
@@ -768,7 +768,7 @@ public class MainActivity extends FragmentActivity {
 
         Dialog dialog = new Dialog(this);
         LinearLayout panel = dialogPanel();
-        panel.addView(dialogHeading("Saved Subscriptions"));
+        panel.addView(dialogHeading("Saved VPN Links"));
         panel.addView(dialogSubheading("Encrypted locally on this phone"));
 
         EditText search = new EditText(this);
@@ -879,7 +879,7 @@ public class MainActivity extends FragmentActivity {
 
         if (matching.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("No subscriptions found. Add or scan a subscription URL to get started.");
+            empty.setText("No VPN links found. Add or scan a VLESS / Trojan link to get started.");
             empty.setTextColor(MUTED);
             empty.setTextSize(13);
             empty.setPadding(dp(8), dp(20), dp(8), dp(20));
@@ -909,7 +909,7 @@ public class MainActivity extends FragmentActivity {
 
             TextView details = new TextView(this);
             String expiryText = expiry > 0 ? "  •  Expires " + formatDate(expiry) : "";
-            details.setText(folder + "  •  " + hostFromLink(link) + expiryText);
+            details.setText(folder + "  •  " + uriScheme(link).toUpperCase(Locale.ROOT) + " • " + hostFromLink(link) + expiryText);
             details.setTextColor(MUTED);
             details.setTextSize(10);
             LinearLayout.LayoutParams detailP = new LinearLayout.LayoutParams(-1, -2);
@@ -939,7 +939,7 @@ public class MainActivity extends FragmentActivity {
             card.addView(row1, rowP);
 
             LinearLayout row2 = new LinearLayout(this);
-            Button use = actionButton("USE LINK", ACCENT, Color.rgb(4, 25, 34));
+            Button use = actionButton("OPEN LINK", ACCENT, Color.rgb(4, 25, 34));
             Button delete = actionButton("DELETE", Color.rgb(48, 36, 48), Color.rgb(255, 172, 181));
             addWeighted(row2, use);
             addWeighted(row2, delete);
@@ -1110,11 +1110,11 @@ public class MainActivity extends FragmentActivity {
         if (suggestedName != null) nameInput.setText(suggestedName);
         form.addView(nameInput, new LinearLayout.LayoutParams(-1, dp(48)));
 
-        TextView linkLabel = formLabel("HTTPS subscription URL");
+        TextView linkLabel = formLabel("VLESS / Trojan link");
         LinearLayout.LayoutParams labelP = new LinearLayout.LayoutParams(-1, -2);
         labelP.topMargin = dp(8);
         form.addView(linkLabel, labelP);
-        EditText linkInput = themedInput("Paste your subscription URL (https://...)");
+        EditText linkInput = themedInput("Paste full vless:// or trojan:// link");
         linkInput.setSingleLine(true);
         if (prefill != null) linkInput.setText(prefill);
         form.addView(linkInput, new LinearLayout.LayoutParams(-1, dp(52)));
@@ -1145,7 +1145,7 @@ public class MainActivity extends FragmentActivity {
         });
 
         AlertDialog alert = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Add Subscription")
+            .setTitle("Add VLESS / Trojan Link")
             .setView(form)
             .setNegativeButton("Cancel", (d, w) -> d.dismiss())
             .setPositiveButton("Save securely", null)
@@ -1156,7 +1156,7 @@ public class MainActivity extends FragmentActivity {
             String link = linkInput.getText().toString().trim();
             String folder = folderInput.getText().toString().trim();
             if (name.isEmpty()) { nameInput.setError("Enter a name"); return; }
-            if (!isSubscriptionLink(link)) { linkInput.setError("Enter a valid HTTPS subscription URL."); return; }
+            if (!isVpnConfigLink(link)) { linkInput.setError("Enter a valid vless:// or trojan:// link with server and credentials."); return; }
             if (link.length() > 4096) { linkInput.setError("Link is too long"); return; }
 
             JSONArray links = VaultStore.readLinks(this);
@@ -1178,7 +1178,7 @@ public class MainActivity extends FragmentActivity {
             if (saveLinksArray(links)) {
                 alert.dismiss();
                 if (expiryAt[0] > 0) ReminderScheduler.schedule(this, item);
-                toast("Subscription saved securely on this phone.");
+                toast("VPN link saved securely on this phone.");
                 showSavedLinksDialog();
             }
         }));
@@ -1191,7 +1191,7 @@ public class MainActivity extends FragmentActivity {
             allowResumeWithoutLock = true;
             ScanOptions options = new ScanOptions();
             options.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
-            options.setPrompt("Scan a RashX subscription QR code");
+            options.setPrompt("Scan a VLESS / Trojan QR code");
             options.setBeepEnabled(false);
             options.setOrientationLocked(false);
             qrScanner.launch(options);
@@ -1203,26 +1203,13 @@ public class MainActivity extends FragmentActivity {
 
     private void useSavedLink(String link, Dialog dialog) {
         dialog.dismiss();
-        String quoted = JSONObject.quote(link);
-        String script =
-            "(function(){" +
-            "var e=Array.from(document.querySelectorAll('input,textarea')).find(function(x){" +
-            "var p=(x.placeholder||'').toLowerCase(),n=(x.name||'').toLowerCase(),t=(x.type||'').toLowerCase();" +
-            "return p.indexOf('subscription')>=0 || n.indexOf('subscription')>=0 || (t==='url'&&x.offsetParent!==null);});" +
-            "if(!e)return false;" +
-            "var p=Object.getPrototypeOf(e),d=null;" +
-            "while(p&&!d){d=Object.getOwnPropertyDescriptor(p,'value');p=Object.getPrototypeOf(p);}" +
-            "if(d&&d.set)d.set.call(e," + quoted + ");else e.value=" + quoted + ";" +
-            "e.dispatchEvent(new Event('input',{bubbles:true}));" +
-            "e.dispatchEvent(new Event('change',{bubbles:true}));return true;" +
-            "})()";
-        webView.evaluateJavascript(script, result -> {
-            if ("true".equals(result)) toast("Subscription inserted. Review it and tap Check Usage.");
-            else {
-                copyToClipboard(link);
-                toast("Subscription copied. Paste it into the Subscription URL field.");
-            }
-        });
+        try {
+            Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
+            startActivity(Intent.createChooser(open, "Open VPN link with"));
+        } catch (Exception e) {
+            copyToClipboard(link);
+            toast("No compatible VPN app was found. VPN link copied to clipboard.");
+        }
     }
 
     private void runServerHealth(String name, String link) {
@@ -1232,12 +1219,15 @@ public class MainActivity extends FragmentActivity {
             long started = System.currentTimeMillis();
             try {
                 java.net.URI uri = new java.net.URI(link);
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
                 String host = uri.getHost();
                 int port = uri.getPort();
                 String query = uri.getRawQuery() == null ? "" : uri.getRawQuery().toLowerCase(Locale.ROOT);
-                boolean tls = "https".equalsIgnoreCase(uri.getScheme()) || query.contains("security=tls") || "443".equals(String.valueOf(port));
+                boolean reality = query.contains("security=reality");
                 if (host == null || host.isEmpty()) throw new IllegalArgumentException("Could not read the server hostname.");
-                if (port < 1) port = tls ? 443 : 80;
+                if (port < 1) port = 443;
+                boolean tls = !reality && ("trojan".equals(scheme) || query.contains("security=tls")
+                    || query.contains("security=xtls") || port == 443);
 
                 InetAddress[] addresses = InetAddress.getAllByName(host);
                 if (addresses.length == 0) throw new IllegalStateException("DNS returned no addresses.");
@@ -1245,7 +1235,7 @@ public class MainActivity extends FragmentActivity {
                 Socket socket = new Socket();
                 socket.connect(new InetSocketAddress(addresses[0], port), 6500);
                 long tcpMs = System.currentTimeMillis() - started;
-                String tlsStatus = "Not requested";
+                String tlsStatus = reality ? "Skipped (REALITY uses a protocol-specific handshake)" : "Not requested";
                 if (tls) {
                     SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
                         .createSocket(socket, host, port, true);
@@ -1260,11 +1250,11 @@ public class MainActivity extends FragmentActivity {
                     "\nDNS: Resolved (" + ip + ")" +
                     "\nTCP: Reachable (" + tcpMs + " ms)" +
                     "\nTLS: " + tlsStatus +
-                    "\n\nThis checks DNS, TCP and HTTPS/TLS reachability only. It does not prove the subscription is valid or a VPN tunnel is connected.";
+                    "\n\nThis checks DNS, TCP and (where applicable) TLS reachability only. It does not prove the VPN configuration is valid or a VPN tunnel is connected.";
             } catch (Exception e) {
                 result = "Health check failed\n" + e.getClass().getSimpleName() + ": " +
                     (e.getMessage() == null ? "Connection could not be completed." : e.getMessage()) +
-                    "\n\nA failed check can be caused by server policy, a blocked port, network restrictions, DNS or an expired subscription.";
+                    "\n\nA failed check can be caused by server policy, a blocked port, network restrictions, DNS or an incorrect server configuration.";
             }
             final String message = result;
             runOnUiThread(() -> new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
@@ -2196,13 +2186,19 @@ public class MainActivity extends FragmentActivity {
         }
     }
 
-    private boolean isSubscriptionLink(String link) {
+    private boolean isVpnConfigLink(String link) {
         if (link == null || link.trim().isEmpty() || link.length() > 4096) return false;
         try {
             java.net.URI uri = new java.net.URI(link.trim());
             String scheme = uri.getScheme();
-            return scheme != null && "https".equalsIgnoreCase(scheme)
-                && uri.getHost() != null && !uri.getHost().trim().isEmpty();
+            boolean supportedScheme = scheme != null &&
+                ("vless".equalsIgnoreCase(scheme) || "trojan".equalsIgnoreCase(scheme));
+            String userInfo = uri.getUserInfo();
+            int port = uri.getPort();
+            return supportedScheme &&
+                uri.getHost() != null && !uri.getHost().trim().isEmpty() &&
+                userInfo != null && !userInfo.trim().isEmpty() &&
+                (port == -1 || (port >= 1 && port <= 65535));
         } catch (Exception e) {
             return false;
         }
@@ -2211,6 +2207,15 @@ public class MainActivity extends FragmentActivity {
     private String suggestName(String link) {
         String host = hostFromLink(link);
         return host.isEmpty() ? "Scanned Subscription" : host;
+    }
+
+    private String uriScheme(String link) {
+        try {
+            String scheme = new java.net.URI(link).getScheme();
+            return scheme == null ? "vpn" : scheme;
+        } catch (Exception e) {
+            return "vpn";
+        }
     }
 
     private String hostFromLink(String link) {
@@ -2225,11 +2230,15 @@ public class MainActivity extends FragmentActivity {
     private String maskLink(String link) {
         try {
             java.net.URI uri = new java.net.URI(link);
+            String scheme = uri.getScheme() == null ? "vpn" : uri.getScheme().toLowerCase(Locale.ROOT);
             String host = uri.getHost() == null ? "saved link" : uri.getHost();
             int port = uri.getPort();
-            return "https://" + host + (port > 0 && port != 443 ? ":" + port : "") + "/••••••••";
+            if ("vless".equals(scheme) || "trojan".equals(scheme)) {
+                return scheme + "://••••••••@" + host + (port > 0 ? ":" + port : "");
+            }
+            return scheme + "://" + host + (port > 0 ? ":" + port : "") + "/••••••••";
         } catch (Exception e) {
-            return "Saved subscription (address hidden)";
+            return "Saved VPN link (credentials hidden)";
         }
     }
 
