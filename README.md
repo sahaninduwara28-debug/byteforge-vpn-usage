@@ -5,6 +5,9 @@ A separate Android WebView app for the existing website:
 https://usage.rashx.online/
 
 ## Included
+- Optional Lite Mode to reduce background video, CSS animations, transitions and backdrop filters for smoother scrolling.
+- Lite Mode is enabled by default and can be switched off in the app toolbar.
+- HTML video auto-play requires a user gesture while Lite Mode is enabled.
 - Dedicated Android application ID, app label and launcher icon.
 - Loads the existing website inside an Android WebView.
 - JavaScript, DOM storage and persistent website cookies.
