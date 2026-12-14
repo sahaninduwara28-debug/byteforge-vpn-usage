@@ -276,7 +276,6 @@ public class MainActivity extends FragmentActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 progress.setVisibility(View.GONE);
-                CookieManager.getInstance().flush();
                 if (!isRashxHost(url)) return;
                 applyLiteMode(view);
 
@@ -2148,14 +2147,21 @@ public class MainActivity extends FragmentActivity {
         }
     }
 
-    private boolean isVpnLink(String link) {
-        String lower = link == null ? "" : link.trim().toLowerCase(Locale.ROOT);
-        return lower.startsWith("vless://") || lower.startsWith("trojan://");
+    private boolean isSubscriptionLink(String link) {
+        if (link == null || link.trim().isEmpty() || link.length() > 4096) return false;
+        try {
+            java.net.URI uri = new java.net.URI(link.trim());
+            String scheme = uri.getScheme();
+            return scheme != null && "https".equalsIgnoreCase(scheme)
+                && uri.getHost() != null && !uri.getHost().trim().isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private String suggestName(String link) {
         String host = hostFromLink(link);
-        return host.isEmpty() ? "Scanned VPN Link" : host;
+        return host.isEmpty() ? "Scanned Subscription" : host;
     }
 
     private String hostFromLink(String link) {
