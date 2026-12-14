@@ -5,7 +5,7 @@ plugins {
 def stableDebugKeystore = new File(System.getenv("HOME"), ".android/debug.keystore")
 
 android {
-    namespace 'lk.electrohub.byteforgevpnusage'
+    namespace 'lk.electrohub.rashxusage'
     compileSdk 35
 
     signingConfigs {
@@ -18,11 +18,11 @@ android {
     }
 
     defaultConfig {
-        applicationId 'lk.electrohub.byteforgevpnusage'
+        applicationId 'online.rashx.usageapp'
         minSdk 23
         targetSdk 35
-        versionCode 8
-        versionName '2.0.4'
+        versionCode 1
+        versionName '1.0.0'
     }
 
     buildTypes {
@@ -30,10 +30,4 @@ android {
             signingConfig signingConfigs.debug
         }
     }
-}
-
-dependencies {
-    implementation 'androidx.activity:activity:1.10.1'
-    implementation 'androidx.biometric:biometric:1.1.0'
-    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
 }
